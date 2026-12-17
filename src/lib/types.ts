@@ -127,6 +127,10 @@ export interface BangumiCalendarResponse {
 export interface AuthStatusResponse {
   /** 服务器是否配置了 PASSWORD */
   passwordRequired: boolean;
+  /** PASSWORD 配置错误文案（未配置/弱密码时给出，不含密码本身；正常时为 null） */
+  passwordConfigError?: string | null;
+  /** 环境变量源配置解析警告，仅已登录时下发 */
+  envWarnings?: string[];
   /** 当前会话是否已验证 */
   verified: boolean;
   version: string;

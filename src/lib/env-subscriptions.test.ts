@@ -68,9 +68,11 @@ describe('getEnvSubscriptions', () => {
     ]);
   });
 
-  it('任一项非法则整体忽略（与 DEFAULT_SOURCES 的容错策略一致）', () => {
+  it('逐项容错：非法项跳过、合法项保留（与 DEFAULT_SOURCES 的容错策略一致）', () => {
     set(['https://ok.example.com/list.json', 'ftp://a.example.com/list.json']);
-    expect(getEnvSubscriptions()).toEqual([]);
+    expect(getEnvSubscriptions()).toEqual([
+      { url: 'https://ok.example.com/list.json', name: undefined, refreshDays: undefined },
+    ]);
 
     set({ url: 'https://ok.example.com/list.json' });
     expect(getEnvSubscriptions()).toEqual([]);

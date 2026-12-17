@@ -3,6 +3,7 @@ import { guardRequest } from '@/lib/api-guard';
 import { cmsRequestHeaders, filterAdultResults, filterRelevantResults, normalizeTitle, parseSearchList } from '@/lib/cms-parser';
 import { fetchUpstream, getCache, setCache } from '@/lib/fetch-utils';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
+import { clampInt } from '@/lib/env-parse';
 import type { SearchResponse, SearchStreamEvent, SourceConfig, SourceSearchOutcome } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -27,22 +28,21 @@ function searchCacheKey(wd: string, sources: SourceConfig[], filterAdult: boolea
  * 第一页响应会带回 pagecount（源站真实总页数），实际抓取页数 = min(pagecount, 该值)。
  * 默认 5；页与页之间并行请求，单页失败只丢弃该页。
  */
-const SEARCH_MAX_PAGES = (() => {
-  const n = parseInt(process.env.SEARCH_MAX_PAGES || '5', 10);
-  if (!Number.isFinite(n)) return 5;
-  return Math.min(50, Math.max(1, n));
-})();
+const SEARCH_MAX_PAGES = clampInt(process.env.SEARCH_MAX_PAGES, 5, 1, 50);
 
 /**
  * 单源总死线（毫秒）：该源所有分页请求必须在时限内完成，到点中断在途请求并标记超时。
  * 没有它时慢源最坏要等「首页 8s + 后续页并行 8s」，拖垮整体响应。
  * 环境变量 SEARCH_SOURCE_TIMEOUT_MS 可配，默认 10s。
  */
-const SEARCH_SOURCE_TIMEOUT_MS = (() => {
-  const n = parseInt(process.env.SEARCH_SOURCE_TIMEOUT_MS || '10000', 10);
-  if (!Number.isFinite(n)) return 10000;
-  return Math.min(60000, Math.max(3000, n));
-})();
+const SEARCH_SOURCE_TIMEOUT_MS = clampInt(process.env.SEARCH_SOURCE_TIMEOUT_MS, 10000, 3000, 60000);
+
+/**
+ * 单页超时：跟随 REQUEST_TIMEOUT（代理上游超时，默认 8s），且不超过单源总死线；
+ * 下限 1000ms 防止配得太小全超时。此前写死 8000，调 REQUEST_TIMEOUT 对搜索无效。
+ */
+const REQUEST_TIMEOUT_MS = clampInt(process.env.REQUEST_TIMEOUT, 8000, 1, 120000);
+const SEARCH_PAGE_TIMEOUT_MS = Math.max(1000, Math.min(REQUEST_TIMEOUT_MS, SEARCH_SOURCE_TIMEOUT_MS));
 
 /** AbortSignal.timeout / 源级死线中断均以 TimeoutError 语义呈现（直接抛出或挂在 cause 上） */
 function isTimeoutError(err: unknown): boolean {
@@ -94,7 +94,7 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
   const fetchPage = async (page: number) => {
     const api = `${base}?ac=videolist&wd=${encodeURIComponent(wd)}&pg=${page}`;
     const res = await fetchUpstream(api, {
-      timeoutMs: 8000,
+      timeoutMs: SEARCH_PAGE_TIMEOUT_MS,
       headers: cmsRequestHeaders(),
       signal: controller.signal,
     });

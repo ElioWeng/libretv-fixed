@@ -1,17 +1,73 @@
-import { NextResponse } from 'next/server';
-import { SESSION_COOKIE, checkRateLimit, sessionFromCookieHeader, signSession, checkPassword, clearRateLimit, isPasswordConfigured } from '@/lib/auth';
+import { NextRequest, NextResponse } from 'next/server';
+import { SESSION_COOKIE, checkRateLimit, sessionFromCookieHeader, signSession, checkPassword, clearRateLimit, getPasswordConfigError } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 
-export async function POST(req: Request) {
-  if (!isPasswordConfigured()) {
+function isTrustProxyEnabled(): boolean {
+  const val = (process.env.TRUST_PROXY ?? '').trim().toLowerCase();
+  return val === 'true' || val === '1';
+}
+
+function getClientIp(req: NextRequest): string {
+  if (isTrustProxyEnabled()) {
+    // 取 XFF 最后一个：反代是往后追加真实 IP 的，第一个可能是客户端伪造塞进来的。
+    // 前提：反代必须覆盖/追加该头，且应用端口不能被公网直连绕过反代。
+    const xff = req.headers.get('x-forwarded-for');
+    if (xff) {
+      const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      const lastIp = parts[parts.length - 1];
+      if (lastIp) return lastIp;
+    }
+    const realIp = req.headers.get('x-real-ip')?.trim();
+    if (realIp) return realIp;
+  }
+
+  // Next.js Route Handler 拿不到连接 IP（req.ip 已移除）。
+  // 未开 TRUST_PROXY 时所有请求共用一个限流桶（fail-closed）：
+  // 直连部署请接受全局限流，反代部署请务必设 TRUST_PROXY=true。
+  return 'direct-peer';
+}
+
+function shouldUseSecureCookie(req: NextRequest): boolean {
+  const explicit = (process.env.COOKIE_SECURE ?? '').trim().toLowerCase();
+  if (explicit === 'true' || explicit === '1') return true;
+  if (explicit === 'false' || explicit === '0') return false;
+
+  // 只在信任反代时才看 x-forwarded-proto，防止直连伪造。
+  // 不能依赖 req.url——它是内部转发地址，并非用户侧原始协议；
+  // nextUrl.protocol 仅作无反代信息时的兜底。
+  if (isTrustProxyEnabled()) {
+    const forwardedProto = req.headers
+      .get('x-forwarded-proto')
+      ?.split(',')[0]
+      ?.trim()
+      .toLowerCase();
+    if (forwardedProto === 'https') return true;
+    if (forwardedProto === 'http') return false;
+  }
+  return req.nextUrl.protocol === 'https:';
+}
+
+function buildAuthCookieOptions(req: NextRequest, maxAge?: number) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    path: '/',
+    secure: shouldUseSecureCookie(req),
+    ...(typeof maxAge === 'number' ? { maxAge } : {}),
+  };
+}
+
+export async function POST(req: NextRequest) {
+  const configError = getPasswordConfigError();
+  if (configError) {
     return NextResponse.json(
-      { success: false, error: '服务器未设置 PASSWORD 环境变量，请联系管理员配置' },
+      { success: false, error: configError },
       { status: 503 }
     );
   }
 
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
+  const ip = getClientIp(req);
   if (!checkRateLimit(ip)) {
     return NextResponse.json(
       { success: false, error: '尝试次数过多，请 10 分钟后再试' },
@@ -34,32 +90,23 @@ export async function POST(req: Request) {
   clearRateLimit(ip);
   const { token, expiresAt } = signSession();
   const res = NextResponse.json({ success: true });
-  // Cookie Secure 策略：COOKIE_SECURE 环境变量显式覆盖；否则按 x-forwarded-proto 推导。
-  // 不能依赖 req.url——Next.js Route Handler 中它是内部转发地址，并非用户侧的原始协议。
-  const secure = process.env.COOKIE_SECURE === 'true'
-    ? true
-    : process.env.COOKIE_SECURE === 'false'
-      ? false
-      : (req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ?? 'http') === 'https';
-  res.cookies.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure,
-    maxAge: Math.floor((expiresAt - Date.now()) / 1000),
-    path: '/',
-  });
+  res.cookies.set(
+    SESSION_COOKIE,
+    token,
+    buildAuthCookieOptions(req, Math.floor((expiresAt - Date.now()) / 1000))
+  );
   return res;
 }
 
 /** GET：查询当前会话状态 */
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   const verified = sessionFromCookieHeader(req.headers.get('cookie'));
   return NextResponse.json({ success: true, verified });
 }
 
-/** DELETE：登出 */
-export async function DELETE() {
+/** DELETE：登出（cookie 属性与登录时一致，确保能清干净） */
+export async function DELETE(req: NextRequest) {
   const res = NextResponse.json({ success: true });
-  res.cookies.set(SESSION_COOKIE, '', { httpOnly: true, maxAge: 0, path: '/' });
+  res.cookies.set(SESSION_COOKIE, '', buildAuthCookieOptions(req, 0));
   return res;
 }

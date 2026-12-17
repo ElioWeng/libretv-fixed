@@ -1,4 +1,5 @@
 import type { SourceListPayload } from './types';
+import { normalizeAdultFlag } from './env-parse';
 
 /**
  * 数据源订阅（LibreTV-SourceList JSON）的纯解析层：只做字段裁剪、去重与上限，
@@ -84,28 +85,33 @@ export function parseSourceListPayload(json: unknown): SourceListPayload {
     throw new Error('订阅内容格式不正确（缺少 sources / liveSources 数组）');
   }
 
-  // 先去重再截断：上限按去重后的有效条目计，前段重复不挤占名额
+  // 先去重再截断：上限按去重后的有效条目计，前段重复不挤占名额。
+  // 超限截断与无效条目计入 stats，前端导入时明确提示，避免静默丢源。
+  let truncated = 0;
+  let skippedInvalid = 0;
   const seenVod = new Set<string>();
   const sources: SourceListPayload['sources'] = [];
   for (const s of rawVod) {
-    if (sources.length >= MAX_VOD_SOURCES) break;
     const url = normalizeUrl(s?.url, true);
-    if (!url || seenVod.has(url)) continue;
+    if (!url) { skippedInvalid += 1; continue; }
+    if (seenVod.has(url)) continue;
+    if (sources.length >= MAX_VOD_SOURCES) { truncated += 1; continue; }
     seenVod.add(url);
     sources.push({
       name: optionalString(s?.name) || hostnameOf(url),
       url,
       detail: optionalString(s?.detail),
-      isAdult: s?.isAdult === true,
+      isAdult: normalizeAdultFlag(s?.isAdult),
     });
   }
 
   const seenLive = new Set<string>();
   const liveSources: SourceListPayload['liveSources'] = [];
   for (const s of rawLive) {
-    if (liveSources.length >= MAX_LIVE_SOURCES) break;
     const url = normalizeUrl(s?.url, false);
-    if (!url || seenLive.has(url)) continue;
+    if (!url) { skippedInvalid += 1; continue; }
+    if (seenLive.has(url)) continue;
+    if (liveSources.length >= MAX_LIVE_SOURCES) { truncated += 1; continue; }
     seenLive.add(url);
     const epg = normalizeUrl(s?.epg, false);
     liveSources.push({
@@ -117,5 +123,15 @@ export function parseSourceListPayload(json: unknown): SourceListPayload {
 
   const name = asObject ? optionalString(asObject.name) : undefined;
 
-  return { name, sources, liveSources };
+  return {
+    name,
+    sources,
+    liveSources,
+    stats: {
+      format: 'libretv',
+      skipped: skippedInvalid,
+      skippedByReason: skippedInvalid > 0 ? { invalidUrl: skippedInvalid } : {},
+      truncated,
+    },
+  };
 }

@@ -12,12 +12,50 @@ import crypto from 'node:crypto';
 export const SESSION_COOKIE = 'ltv_session';
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 天
 
-export function getPassword(): string {
-  return process.env.PASSWORD || '';
+const WEAK_PASSWORD_VALUES = new Set([
+  'change-me',
+  'libretv',
+  'password',
+  '123456',
+  '12345678',
+  'admin',
+  'qwerty',
+  'default',
+]);
+
+export function isWeakPasswordValue(pwd: string): boolean {
+  const normalized = pwd.trim().toLowerCase();
+  if (!normalized) return true;
+  if (WEAK_PASSWORD_VALUES.has(normalized)) return true;
+  if (pwd.length < 8) return true;
+  return false;
+}
+
+/** PASSWORD 配置错误文案（不含密码本身）；配置正常时返回 null */
+export function getPasswordConfigError(): string | null {
+  const pwd = process.env.PASSWORD ?? '';
+  if (!pwd.trim()) {
+    return '未配置 PASSWORD 环境变量，请在部署配置中设置强密码';
+  }
+  if (isWeakPasswordValue(pwd)) {
+    return '当前 PASSWORD 为弱密码或默认示例值，已被安全策略拒绝，请修改为长度不少于 8 位的强密码';
+  }
+  return null;
 }
 
 export function isPasswordConfigured(): boolean {
-  return getPassword().length > 0;
+  return getPasswordConfigError() === null;
+}
+
+/**
+ * 当前有效密码；未配置/弱密码时返回空字符串。
+ * 不要抛异常：verifySession / checkPassword 都会走到这里，抛错会让
+ * GET /api/auth 在弱密码/未配置时返回 500 而不是未登录。
+ * 也不做 trim：密码按原样比对，避免首尾空格被悄悄吃掉。
+ */
+export function getPassword(): string {
+  if (getPasswordConfigError()) return '';
+  return process.env.PASSWORD ?? '';
 }
 
 function getSecret(): string {
@@ -39,6 +77,8 @@ export function signSession(): { token: string; expiresAt: number } {
 /** 校验会话 token 的签名与有效期 */
 export function verifySession(token: string | undefined | null): boolean {
   if (!token) return false;
+  // 密码未配置/为弱密码时一律视为未登录（即使设了 PROXY_SECRET 也不放行旧会话）
+  if (getPasswordConfigError()) return false;
   const dot = token.lastIndexOf('.');
   if (dot <= 0) return false;
   const payload = token.slice(0, dot);
@@ -54,6 +94,7 @@ export function verifySession(token: string | undefined | null): boolean {
 
 /** 恒定时间比较密码（比较 sha256 摘要避免长度泄漏） */
 export function checkPassword(input: string): boolean {
+  if (getPasswordConfigError()) return false;
   const password = getPassword();
   if (!password) return false;
   const a = crypto.createHash('sha256').update(input).digest();

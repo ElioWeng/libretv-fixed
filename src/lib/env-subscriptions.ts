@@ -1,10 +1,11 @@
 import { normalizeUrl } from './source-list';
+import { parseJsonArrayWithWarnings, type ParsedEnvResult } from './env-parse';
 
 /**
  * 部署者通过 DEFAULT_SUBSCRIPTIONS 环境变量预置的 SourceList 订阅链接。
  * 格式为 JSON 数组，元素为 URL 字符串或 {url, name, refreshDays} 对象：
  *   ["https://.../sources.json", {"url":"https://.../list.json","name":"名称","refreshDays":10}]
- * 与 DEFAULT_SOURCES / DEFAULT_LIVE_SOURCES 的容错策略一致：解析失败整体忽略。
+ * 与 DEFAULT_SOURCES / DEFAULT_LIVE_SOURCES 的容错策略一致：逐项容错，非法项跳过并记入 warnings。
  *
  * 刻意**不内置任何默认订阅**：预置源必须由部署者显式声明，否则升级即让所有部署
  * 凭空多出第三方源，源失效/被劫持都会变成项目责任（DEFAULT_SOURCES 同理）。
@@ -34,29 +35,31 @@ function parseRefreshDays(raw: unknown): number | undefined {
   return Math.min(MAX_REFRESH_DAYS, Math.max(MIN_REFRESH_DAYS, Math.floor(n)));
 }
 
-export function getEnvSubscriptions(): EnvSubscription[] {
-  const raw = process.env.DEFAULT_SUBSCRIPTIONS;
-  if (!raw || !raw.trim()) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) throw new Error('必须是 JSON 数组');
-    const seen = new Set<string>();
-    const list: EnvSubscription[] = [];
-    parsed.forEach((item, i) => {
+export function getEnvSubscriptionsWithWarnings(): ParsedEnvResult<EnvSubscription> {
+  // 按 url 去重（先到先得）：同一地址写两遍只订阅一次，名称以首次出现为准。
+  // 重复项不算错误：用哨兵在结果里过滤掉，不产生 warning。
+  const seen = new Set<string>();
+  const result = parseJsonArrayWithWarnings<EnvSubscription | null>(
+    process.env.DEFAULT_SUBSCRIPTIONS,
+    'DEFAULT_SUBSCRIPTIONS',
+    (item) => {
       const record = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : undefined;
       const rawUrl = typeof item === 'string' ? item : typeof record?.url === 'string' ? String(record.url) : '';
       // 归一化（去尾斜杠与空的 ?/#）与校验共用 normalizeUrl，避免与订阅存储侧的规则分叉
       const url = normalizeUrl(rawUrl, true);
-      if (!url) throw new Error(`第 ${i + 1} 项不是合法的 http(s) 订阅地址`);
-      // 按 url 去重（先到先得）：同一地址写两遍只订阅一次，名称以首次出现为准
-      if (seen.has(url)) return;
+      if (!url) return { valid: false, reason: '不是合法的 http(s) 订阅地址' };
+      if (seen.has(url)) return { valid: true, value: null };
       seen.add(url);
       const name = typeof record?.name === 'string' ? record.name.trim() || undefined : undefined;
-      list.push({ url, name, refreshDays: parseRefreshDays(record?.refreshDays) });
-    });
-    return list;
-  } catch (err) {
-    console.warn('[LibreTV] DEFAULT_SUBSCRIPTIONS 解析失败，已忽略：', err instanceof Error ? err.message : err);
-    return [];
-  }
+      return { valid: true, value: { url, name, refreshDays: parseRefreshDays(record?.refreshDays) } };
+    }
+  );
+  return {
+    items: result.items.filter((x): x is EnvSubscription => x !== null),
+    warnings: result.warnings,
+  };
+}
+
+export function getEnvSubscriptions(): EnvSubscription[] {
+  return getEnvSubscriptionsWithWarnings().items;
 }

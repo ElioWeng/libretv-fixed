@@ -245,7 +245,8 @@ export function parseSubscriptionPayload(json: unknown): SourceListPayload {
       '订阅内容混用了 baseUrl 与 url 两种条目，请统一为一种格式（接口目录用 baseUrl，LibreTV 源列表用 url）'
     );
   }
-  return { ...parseSourceListPayload(json), stats: emptyStats('libretv') };
+  const parsed = parseSourceListPayload(json);
+  return { ...parsed, stats: parsed.stats ?? emptyStats('libretv') };
 }
 
 /**

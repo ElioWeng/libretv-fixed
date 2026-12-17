@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
-import { isPasswordConfigured, sessionFromCookieHeader } from '@/lib/auth';
-import { getEnvSources } from '@/lib/env-sources';
-import { getEnvLiveSources } from '@/lib/env-live-sources';
-import { getEnvSubscriptions } from '@/lib/env-subscriptions';
+import { getPasswordConfigError, isPasswordConfigured, sessionFromCookieHeader } from '@/lib/auth';
+import { getEnvSourcesWithWarnings } from '@/lib/env-sources';
+import { getEnvLiveSourcesWithWarnings } from '@/lib/env-live-sources';
+import { getEnvSubscriptionsWithWarnings } from '@/lib/env-subscriptions';
 import { getEnvRecommendSource } from '@/lib/env-recommend-source';
 import { getEnvImageMode } from '@/lib/env-image-mode';
 
@@ -12,17 +12,26 @@ export const runtime = 'nodejs';
 export async function GET(req: Request) {
   const passwordRequired = isPasswordConfigured();
   const verified = passwordRequired && sessionFromCookieHeader(req.headers.get('cookie'));
+  const envSources = getEnvSourcesWithWarnings();
+  const envLiveSources = getEnvLiveSourcesWithWarnings();
+  const envSubscriptions = getEnvSubscriptionsWithWarnings();
   return NextResponse.json({
     passwordRequired,
+    // 配置错误文案不含密码本身，未登录也可下发，便于管理员定位弱密码问题
+    passwordConfigError: getPasswordConfigError(),
     verified,
     // 构建时由 next.config.ts 从 package.json 注入
     version: process.env.APP_VERSION || 'dev',
     // 部署者通过 DEFAULT_SOURCES 预置的采集站
-    defaultSources: getEnvSources(),
+    defaultSources: envSources.items,
     // 部署者通过 DEFAULT_LIVE_SOURCES 预置的直播源（M3U 订阅）
-    defaultLiveSources: getEnvLiveSources(),
+    defaultLiveSources: envLiveSources.items,
     // 部署者通过 DEFAULT_SUBSCRIPTIONS 预置的 SourceList 订阅链接
-    defaultSubscriptions: getEnvSubscriptions(),
+    defaultSubscriptions: envSubscriptions.items,
+    // 解析警告可能带源地址信息，只给已登录管理员
+    ...(verified
+      ? { envWarnings: [...envSources.warnings, ...envLiveSources.warnings, ...envSubscriptions.warnings] }
+      : {}),
     // 部署者通过 DEFAULT_RECOMMEND_SOURCE 指定的首页推荐数据源默认值（未配置时为 null）
     defaultRecommendSource: getEnvRecommendSource() ?? null,
     // 部署者通过 DEFAULT_IMAGE_MODE 指定的封面图加载方式默认值（未配置时为 null）

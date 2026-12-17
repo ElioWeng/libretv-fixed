@@ -43,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
   const [verified, setVerified] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
+  const [passwordConfigError, setPasswordConfigError] = useState<string | null>(null);
   const [version, setVersion] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const { toast } = useToast();
@@ -57,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setVerified(s.verified);
         setSetupRequired(!s.passwordRequired);
+        setPasswordConfigError(s.passwordConfigError ?? null);
         setVersion(s.version);
         setChecked(true);
       })
@@ -120,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {modalOpen && (
         <LoginModal
           setupRequired={setupRequired}
+          passwordConfigError={passwordConfigError}
           onSuccess={handleLoginSuccess}
           onClose={() => setModalOpen(false)}
         />
@@ -130,10 +133,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 function LoginModal({
   setupRequired,
+  passwordConfigError,
   onSuccess,
   onClose,
 }: {
   setupRequired: boolean;
+  passwordConfigError?: string | null;
   onSuccess: () => void;
   onClose: () => void;
 }) {
@@ -188,8 +193,9 @@ function LoginModal({
           <>
             <h2 className="text-lg font-semibold text-content mb-3">需要配置密码</h2>
             <p className="text-sm text-muted leading-relaxed">
-              为确保安全，必须设置 <code className="text-accent">PASSWORD</code> 环境变量才能使用本服务。
-              请联系管理员在部署配置中添加该变量后重启服务。
+              {passwordConfigError ??
+                '为确保安全，必须设置 PASSWORD 环境变量才能使用本服务。'}
+              请联系管理员在部署配置中修改后重启服务。
             </p>
           </>
         ) : (
