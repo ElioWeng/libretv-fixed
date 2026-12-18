@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   calls: 0,
   /** 模拟 probeQuality 抛异常（客户端断开） */
   abort: false,
+  /** 模拟探测失败（超时），用于验证 force 绕过失败缓存 */
+  fail: false,
   /** 内存缓存，模拟 fetch-utils 内的 getCache/setCache */
   cache: new Map<string, { value: unknown; expiresAt: number }>(),
 }));
@@ -36,7 +38,8 @@ vi.mock('@/lib/quality-probe', () => ({
   probeQuality: vi.fn(async () => {
     state.calls++;
     if (state.abort) throw new DOMException('aborted', 'AbortError');
-    return { sourceKey: 'mock', vodId: 'mock', height: 1080 };
+    if (state.fail) return { sourceKey: 'mock', vodId: 'mock', error: '画质探测超时' };
+    return { sourceKey: 'mock', vodId: 'mock', width: 1920, height: 800 };
   }),
 }));
 
@@ -45,16 +48,17 @@ const item = (key: string, url: string, id = '1') => ({
   id,
 });
 
-function post(items: unknown[]): Request {
+function post(items: unknown[], force?: boolean): Request {
   return new Request('https://local.test/api/quality', {
     method: 'POST',
-    body: JSON.stringify({ items }),
+    body: JSON.stringify(force ? { items, force: true } : { items }),
   });
 }
 
 beforeEach(() => {
   state.calls = 0;
   state.abort = false;
+  state.fail = false;
   state.cache.clear();
 });
 
@@ -67,7 +71,7 @@ describe('POST /api/quality', () => {
     expect(state.calls).toBe(1);
     expect(data.results).toHaveLength(2);
     expect(data.results.map((r) => r.sourceKey).sort()).toEqual(['a', 'b']);
-    expect(data.results.every((r) => r.height === 1080)).toBe(true);
+    expect(data.results.every((r) => r.height === 800 && r.width === 1920)).toBe(true);
   });
 
   it('探测完成后才写缓存；并发请求缓存未命中时也只会打一次源站', async () => {
@@ -99,6 +103,30 @@ describe('POST /api/quality', () => {
     expect(state.calls).toBe(2);
   });
 
+  it('force 绕过失败缓存：超时补探不会被 2 分钟失败缓存吞掉', async () => {
+    state.fail = true;
+    const first = await (await POST(post([item('a', 'https://s.test/api')]))).json() as { results: QualityProbeResult[] };
+    expect(first.results[0].error).toContain('超时');
+    expect(state.calls).toBe(1);
+
+    // 不带 force：命中失败缓存，不再打源站
+    await POST(post([item('a', 'https://s.test/api')]));
+    expect(state.calls).toBe(1);
+
+    // 带 force 且源已恢复：重新探测并拿到宽高
+    state.fail = false;
+    const retry = await (await POST(post([item('a', 'https://s.test/api')], true))).json() as { results: QualityProbeResult[] };
+    expect(state.calls).toBe(2);
+    expect(retry.results[0]).toMatchObject({ width: 1920, height: 800 });
+  });
+
+  it('force 不绕过成功缓存：已有结论不白打源站', async () => {
+    await POST(post([item('a', 'https://s.test/api')]));
+    expect(state.calls).toBe(1);
+    await POST(post([item('a', 'https://s.test/api')], true));
+    expect(state.calls).toBe(1);
+  });
+
   it('流式响应先写一行心跳，客户端据此区分「网关拦了」与「探测失败」', async () => {
     const res = await POST(
       new Request('https://local.test/api/quality?stream=1', {
@@ -113,6 +141,6 @@ describe('POST /api/quality', () => {
       .split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(lines[0]).toEqual({ ping: true });
-    expect(lines[1]).toMatchObject({ sourceKey: 'a', height: 1080 });
+    expect(lines[1]).toMatchObject({ sourceKey: 'a', width: 1920, height: 800 });
   });
 });

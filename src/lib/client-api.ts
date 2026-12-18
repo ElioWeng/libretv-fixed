@@ -157,14 +157,16 @@ export const api = {
   qualityProbeStream: async (
     items: QualityProbeItem[],
     onResult: (result: QualityProbeResult) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    force?: boolean
   ): Promise<void> => {
     let res: Response;
     try {
       res = await fetch('/api/quality?stream=1', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items }),
+        // force：超时补探/手动重试时服务端绕过失败缓存，否则重试会被缓存吞掉
+        body: JSON.stringify(force ? { items, force: true } : { items }),
         signal,
       });
     } catch (err) {

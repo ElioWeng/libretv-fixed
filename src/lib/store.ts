@@ -879,8 +879,10 @@ export const useAppStore = create<AppState>()(
       // v8：订阅新增 refreshDays / failStreak——两者都缺省即「纯手动 + 无失败记录」，
       //     与旧行为完全一致，因此无需改写存量数据，仅借版本号让 migrate 跑一遍。
       // v9：首页推荐新增自定义栏目列表；老快照补空数组，继续使用内置分类。
+      // v10：画质改按长边定档且条目新增 width；旧条目只有 height，
+      //      1920×800 被误标 720P 且缓存长达 30 天，整表清空重探。
       // 此前未声明 version 的存量数据会被视为 v0 并走 migrate 补齐。
-      version: 9,
+      version: 10,
       migrate: (persisted, version) => {
         const state = { ...((persisted ?? {}) as Partial<AppState>) };
         if (!Array.isArray(state.liveRecent)) state.liveRecent = [];
@@ -937,6 +939,9 @@ export const useAppStore = create<AppState>()(
         }
         if (version < 9) {
           state.doubanCategories = normalizeDoubanCategories(state.doubanCategories);
+        }
+        if (version < 10) {
+          state.qualityMap = {};
         }
         return state as AppState;
       },

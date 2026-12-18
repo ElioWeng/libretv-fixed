@@ -8,10 +8,11 @@ import {
   isQualityEntryFresh,
   isRetryableTimeout,
   mergeQualityEntries,
+  qualityKey,
   qualityLabel,
   summarizeQuality,
 } from './quality';
-import { parseBestHeight, parseMediaPlaylist } from './quality-probe';
+import { parseBestHeight, parseBestResolution, parseMediaPlaylist } from './quality-probe';
 import type { QualityEntry } from './types';
 
 /** master playlist 样例：三档，其中一个只有 BANDWIDTH 没有 RESOLUTION */
@@ -52,7 +53,23 @@ describe('qualityLabel', () => {
   it('偏差过大时不抬档：低分辨率不会被算成 360P', () => {
     expect(qualityLabel(144)).toBe('144P');
     expect(qualityLabel(240)).toBe('240P');
+    // 只有 height=800（无 width）时仍按高度就近 720P——这正是旧误标的来源
     expect(qualityLabel(800)).toBe('720P');
+  });
+
+  it('按长边定档：宽银幕 1920×800 是 1080P，不是 720P', () => {
+    expect(qualityLabel(800, 1920)).toBe('1080P');
+    expect(qualityLabel(1080, 1920)).toBe('1080P');
+    expect(qualityLabel(720, 1280)).toBe('720P');
+    expect(qualityLabel(480, 854)).toBe('480P');
+    expect(qualityLabel(360, 640)).toBe('360P');
+    expect(qualityLabel(1600, 3840)).toBe('4K');
+    expect(qualityLabel(2160, 3840)).toBe('4K');
+  });
+
+  it('竖屏按长边定档：720×1280 仍是 720P，不会被抬成 2K', () => {
+    expect(qualityLabel(1280, 720)).toBe('720P');
+    expect(qualityLabel(1920, 1080)).toBe('1080P');
   });
 
   it('缺失或非法高度返回 undefined（前端据此显示「未知」）', () => {
@@ -98,22 +115,39 @@ seg0.ts
     expect(parseBestHeight(text)).toBe(1080);
   });
 
-  it('取短边：源站把宽高写反（720x1280）时拿到 720 而非 1280', () => {
-    // 实际采集站常见 720P 源被标成 720x1280；之前按 height 取会得到 1280 → qualityLabel 成 2K
+  it('宽高写反（720x1280）：保留整对宽高，长边定档仍是 720P 而非 2K', () => {
     const text = `#EXTM3U
 #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=720x1280
 720p/index.m3u8
 `;
-    expect(parseBestHeight(text)).toBe(720);
+    const best = parseBestResolution(text);
+    expect(best).toEqual({ width: 720, height: 1280 });
+    expect(qualityLabel(best?.height, best?.width)).toBe('720P');
   });
 
-  it('取短边：正常的 1280x720 不受影响', () => {
-    // 回归保护：取短边后档位判断与原本按 height 写在 16:9 视频上一致
+  it('宽银幕单变体 1920x800：保留 width，标 1080P（哪吒魔都/ikun/360 实测形态）', () => {
     const text = `#EXTM3U
-#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720
-720p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x800
+index.m3u8
 `;
-    expect(parseBestHeight(text)).toBe(720);
+    const best = parseBestResolution(text);
+    expect(best).toEqual({ width: 1920, height: 800 });
+    expect(qualityLabel(best?.height, best?.width)).toBe('1080P');
+  });
+
+  it('AVERAGE-BANDWIDTH 不被误抓为 BANDWIDTH', () => {
+    // 只有 AVERAGE-BANDWIDTH 时旧正则会拿平均码率反推档位；新正则应测不出
+    const onlyAvg = `#EXTM3U
+#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=6000000
+only-avg.m3u8
+`;
+    expect(parseBestResolution(onlyAvg)).toBeUndefined();
+    // 两者都有时取真正的 BANDWIDTH（800k → 480P 档，而非平均 6M 的 1080P）
+    const both = `#EXTM3U
+#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=6000000,BANDWIDTH=800000
+both.m3u8
+`;
+    expect(parseBestHeight(both)).toBe(inferHeightFromBitrate(800_000));
   });
 });
 
@@ -254,6 +288,12 @@ describe('mergeQualityEntries', () => {
     expect(next[KEY]).toMatchObject({ height: 1080 });
   });
 
+  it('实测按长边取胜者并保留整对宽高：1920×800 不被 1280×720 覆盖', () => {
+    const wide: QualityEntry = { width: 1920, height: 800, from: 'play', timestamp: T };
+    const next = mergeQualityEntries({ [KEY]: wide }, { [KEY]: play(720) }, T + 1000);
+    expect(next[KEY]).toMatchObject({ width: 1920, height: 800, from: 'play' });
+  });
+
   it('超过上限时淘汰最旧条目', () => {
     const current: Record<string, QualityEntry> = {};
     for (let i = 0; i < 400; i++) {
@@ -333,6 +373,18 @@ describe('summarizeQuality', () => {
   it('实测与探测混合时取较大值（实测可把单码率源补上）', () => {
     const play: QualityEntry = { height: 2160, from: 'play', timestamp: T };
     expect(summarizeQuality([probe(720), play]).best).toBe('4K');
+  });
+
+  it('汇总按长边：1920×800 压过 1280×720，best 为 1080P', () => {
+    const wide: QualityEntry = { width: 1920, height: 800, from: 'probe', timestamp: T };
+    const hd: QualityEntry = { width: 1280, height: 720, from: 'probe', timestamp: T };
+    expect(summarizeQuality([hd, wide]).best).toBe('1080P');
+  });
+});
+
+describe('qualityKey 缓存版本', () => {
+  it('带 v2 前缀：旧版只存 height 的错标缓存自动作废', () => {
+    expect(qualityKey('modu', '123')).toBe('v2:modu:123');
   });
 });
 

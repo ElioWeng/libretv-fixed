@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from '@/lib/utils';
-import { describeQualityBadge } from '@/lib/quality';
+import { describeQualityBadge, qualityLongEdge } from '@/lib/quality';
 import type { QualityEntry } from '@/lib/types';
 
 /**
@@ -42,13 +42,14 @@ export function QualityBadge({
   }
 
   if (view.kind === 'value') {
-    const height = entry?.height ?? 0;
+    const longEdge = entry ? qualityLongEdge(entry) : 0;
+    const isHigh = view.label === '4K' || view.label === '2K' || view.label === '1080P';
     return (
       <span
         className={cn(
           'tag font-medium shrink-0',
           // 高画质给强调色；≤480 的标清退到 faint，让它在「源名 / 画质 / 集数」里自然后置
-          height >= 1080 ? 'bg-accent/15 text-accent' : height > 0 && height < 480 ? 'bg-chip text-faint' : 'bg-chip text-muted',
+          isHigh ? 'bg-accent/15 text-accent' : longEdge > 0 && longEdge < 640 ? 'bg-chip text-faint' : 'bg-chip text-muted',
           className
         )}
         title={view.title}

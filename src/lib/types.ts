@@ -68,11 +68,14 @@ export interface SourceSearchOutcome {
 
 /**
  * 画质记录条目。
- * `height` 为视频高度（像素），undefined 表示探测过但测不出（单码率 m3u8 / 直链）。
+ * `height`/`width` 为视频高/宽（像素），height undefined 表示探测过但测不出（单码率 m3u8 / 直链）。
+ * 定档按长边（max(width, height)）：宽银幕 1920×800 是 1080P 档，只看高度 800 会误标 720P。
  * `from` 区分来源：play 是播放器实测的真实分辨率（权威），probe 是解析 m3u8 推断值。
  */
 export interface QualityEntry {
   height?: number;
+  /** 视频宽度（像素）；旧缓存/仅码率推断时缺失，定档回退到只看 height */
+  width?: number;
   from: 'play' | 'probe';
   /**
    * 探测失败原因（如 `HTTP 403`、`请求超时`）。
@@ -90,11 +93,12 @@ export interface QualityProbeItem {
   id: string;
 }
 
-/** 画质探测结果；height 缺失代表「测不出」而非失败失败（error 有值时才是失败） */
+/** 画质探测结果；height 缺失代表「测不出」而非失败（error 有值时才是失败） */
 export interface QualityProbeResult {
   sourceKey: string;
   vodId: string;
   height?: number;
+  width?: number;
   error?: string;
 }
 

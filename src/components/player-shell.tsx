@@ -97,11 +97,12 @@ interface PlayerShellProps {
   onEnded?: () => void;
   onPause?: (position: number, duration: number) => void;
   /**
-   * 实测画质（视频高度，像素）。
+   * 实测画质（视频宽高，像素）。必须带 width：定档按长边，
+   * 宽银幕 1920×800 只报 height=800 会被误标 720P。
    * 单码率 m3u8 / 直链的分辨率只能等解码后才知道，播放一次后回写缓存，
    * 下次搜索同一部剧就能直接显示画质，不必再探测。
    */
-  onQuality?: (height: number) => void;
+  onQuality?: (height: number, width?: number) => void;
   /** 恢复策略判源不可用（重试耗尽/格式硬失败）时回调：父级弹出换源面板 */
   onRequestSwitchSource?: (reason: string) => void;
   /** 控制条上的上一集 / 下一集：不在播放器里也能切集，省得回到页面按钮 */
@@ -165,9 +166,9 @@ export function PlayerShell({
     onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode,
   };
 
-  /** 上报实测画质：多次上报取大值由调用方决定，这里只管把拿到的高度传出去 */
-  const reportQuality = (height: number) => {
-    if (height > 0) propsRef.current.onQuality?.(height);
+  /** 上报实测画质：多次上报取大值由调用方决定，这里只管把拿到的宽高传出去 */
+  const reportQuality = (height: number, width?: number) => {
+    if (height > 0) propsRef.current.onQuality?.(height, width && width > 0 ? width : undefined);
   };
 
   // 跨集共享、每次换集重置的播放链路状态
@@ -436,11 +437,16 @@ export function PlayerShell({
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       recoveryRef.current?.markHealthy();
-      // master playlist 的档位高度：多码率源在这里就能拿到上限
-      const heights = hls.levels
-        .map((level) => level.height)
-        .filter((h): h is number => typeof h === 'number' && h > 0);
-      if (heights.length > 0) reportQuality(Math.max(...heights));
+      // master playlist 的档位宽高：多码率源在这里就能拿到上限，按长边选最高档整对上报
+      const levels = hls.levels.filter(
+        (level) => typeof level.height === 'number' && level.height > 0
+      );
+      if (levels.length > 0) {
+        const best = levels.reduce((a, b) =>
+          Math.max(b.width || 0, b.height) > Math.max(a.width || 0, a.height) ? b : a
+        );
+        reportQuality(best.height, best.width);
+      }
       // 进度恢复复用媒体事件那套：duration 未就绪时不消费标记，挂事件重试
       triggerRestore();
     });
@@ -450,7 +456,7 @@ export function PlayerShell({
     // 注意 data.level 是档位下标，分辨率在 levelInfo 上
     hls.on(Hls.Events.LEVEL_LOADED, (_evt, data) => {
       const height = data.levelInfo?.height;
-      if (typeof height === 'number') reportQuality(height);
+      if (typeof height === 'number') reportQuality(height, data.levelInfo?.width);
     });
     // 分片真正进入 MSE buffer 才算媒体恢复：此时视频轨可渲染，错误态可解除
     hls.on(Hls.Events.FRAG_BUFFERED, () => {
@@ -699,7 +705,8 @@ export function PlayerShell({
      */
     const reportVideoHeight = () => {
       const height = art.video?.videoHeight;
-      if (typeof height === 'number' && height > 0) reportQuality(height);
+      const width = art.video?.videoWidth;
+      if (typeof height === 'number' && height > 0) reportQuality(height, width);
     };
     art.on('video:loadedmetadata', reportVideoHeight);
     art.on('video:canplay', reportVideoHeight);

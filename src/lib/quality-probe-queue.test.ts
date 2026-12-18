@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { qualityKey } from './quality';
 import { createProbeQueue } from './quality-probe-queue';
 import type { QualityProbeItem, QualityProbeResult, SourceConfig } from './types';
 
@@ -56,7 +57,7 @@ describe('createProbeQueue', () => {
     expect(calls[2]).toHaveLength(4);
 
     gates.forEach((gate) => gate());
-    await expect(done).resolves.toMatchObject({ 's1:vod-0': { height: 1080 } });
+    await expect(done).resolves.toMatchObject({ [qualityKey('s1', 'vod-0')]: { height: 1080 } });
   });
 
   it('同 key 重复入队只发一次请求，双方共享结果', async () => {
@@ -72,8 +73,8 @@ describe('createProbeQueue', () => {
     expect(calls[0]).toHaveLength(1);
 
     gates[0]();
-    await expect(first).resolves.toEqual({ 's1:vod-0': { sourceKey: 's1', vodId: 'vod-0', height: 1080 } });
-    await expect(second).resolves.toEqual({ 's1:vod-0': { sourceKey: 's1', vodId: 'vod-0', height: 1080 } });
+    await expect(first).resolves.toEqual({ [qualityKey('s1', 'vod-0')]: { sourceKey: 's1', vodId: 'vod-0', height: 1080 } });
+    await expect(second).resolves.toEqual({ [qualityKey('s1', 'vod-0')]: { sourceKey: 's1', vodId: 'vod-0', height: 1080 } });
   });
 
   it('单批失败只影响该批，队列继续工作', async () => {
@@ -85,15 +86,15 @@ describe('createProbeQueue', () => {
     rejects[0]('boom');
 
     await expect(failing).resolves.toMatchObject({
-      's1:vod-0': { error: '探测失败' },
-      's1:vod-1': { error: '探测失败' },
+      [qualityKey('s1', 'vod-0')]: { error: '探测失败' },
+      [qualityKey('s1', 'vod-1')]: { error: '探测失败' },
     });
 
     const next = queue.push([{ source: source('s2'), id: 'other' }]);
     await vi.advanceTimersByTimeAsync(50);
     expect(calls).toHaveLength(2); // 队列没被前一批的异常卡死
     gates[1]();
-    await expect(next).resolves.toMatchObject({ 's2:other': { height: 1080 } });
+    await expect(next).resolves.toMatchObject({ [qualityKey('s2', 'other')]: { height: 1080 } });
   });
 
   it('服务端提前关流（未回结果）也收尾，调用方不会一直挂起', async () => {
@@ -106,8 +107,8 @@ describe('createProbeQueue', () => {
     await vi.advanceTimersByTimeAsync(50);
 
     await expect(done).resolves.toMatchObject({
-      's1:vod-0': { error: '探测已取消' },
-      's1:vod-1': { error: '探测已取消' },
+      [qualityKey('s1', 'vod-0')]: { error: '探测已取消' },
+      [qualityKey('s1', 'vod-1')]: { error: '探测已取消' },
     });
   });
 
@@ -116,9 +117,9 @@ describe('createProbeQueue', () => {
     const queue = createProbeQueue({ run, coalesceMs: 50 });
 
     const done = queue.push(items(1));
-    queue.cancel(['s1:vod-0']);
+    queue.cancel([qualityKey('s1', 'vod-0')]);
 
-    await expect(done).resolves.toMatchObject({ 's1:vod-0': { error: '探测已取消' } });
+    await expect(done).resolves.toMatchObject({ [qualityKey('s1', 'vod-0')]: { error: '探测已取消' } });
     await vi.advanceTimersByTimeAsync(60);
     expect(run).not.toHaveBeenCalled();
   });
@@ -131,13 +132,13 @@ describe('createProbeQueue', () => {
 
     const first = queue.push(items(1));
     await vi.advanceTimersByTimeAsync(1_200);
-    await expect(first).resolves.toMatchObject({ 's1:vod-0': { error: '探测超时' } });
+    await expect(first).resolves.toMatchObject({ [qualityKey('s1', 'vod-0')]: { error: '探测超时' } });
 
     // 槽位已释放：新批次能正常调度（否则整个队列永久停摆）
     const second = queue.push([{ source: source('s1'), id: 'vod-9' }]);
     await vi.advanceTimersByTimeAsync(1_200);
     expect(run).toHaveBeenCalledTimes(2);
-    await expect(second).resolves.toMatchObject({ 's1:vod-9': { error: '探测超时' } });
+    await expect(second).resolves.toMatchObject({ [qualityKey('s1', 'vod-9')]: { error: '探测超时' } });
   });
 
   it('onStart 只在批次真正发出时回调一次，排队期间不回调', async () => {
@@ -152,7 +153,7 @@ describe('createProbeQueue', () => {
     expect(onStart).toHaveBeenCalledTimes(1); // 三个键共用一个回调，只触发一次
 
     gates[0]();
-    await expect(done).resolves.toMatchObject({ 's1:vod-0': { height: 1080 } });
+    await expect(done).resolves.toMatchObject({ [qualityKey('s1', 'vod-0')]: { height: 1080 } });
   });
 
   it('同一键被两处入队：两边的 onStart 都通知，但只发一次请求', async () => {
@@ -179,11 +180,11 @@ describe('createProbeQueue', () => {
     const onStart = vi.fn();
 
     const done = queue.push(items(1), onStart);
-    queue.cancel(['s1:vod-0']);
+    queue.cancel([qualityKey('s1', 'vod-0')]);
     await vi.advanceTimersByTimeAsync(60);
 
     expect(onStart).not.toHaveBeenCalled();
-    await expect(done).resolves.toMatchObject({ 's1:vod-0': { error: '探测已取消' } });
+    await expect(done).resolves.toMatchObject({ [qualityKey('s1', 'vod-0')]: { error: '探测已取消' } });
   });
 
   it('空入队不产生请求', async () => {

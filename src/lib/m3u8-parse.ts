@@ -126,7 +126,7 @@ export async function parseM3u8Playlist(
     for (const raw of text.split('\n')) {
       const line = raw.trim();
       if (line.startsWith('#EXT-X-STREAM-INF')) {
-        const bandwidth = parseInt(line.match(/BANDWIDTH=(\d+)/)?.[1] || '0', 10);
+        const bandwidth = parseInt(line.match(/(?:^|[:,])BANDWIDTH=(\d+)/)?.[1] || '0', 10); // (?:^|[:,]) 防误抓 AVERAGE-BANDWIDTH
         const resolution = line.match(/RESOLUTION=(\d+)x(\d+)/);
         pending = {
           bandwidth,

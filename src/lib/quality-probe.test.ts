@@ -210,6 +210,7 @@ describe('probeQuality 降级到分片解析', () => {
 
     const result = await probeQuality({ source: SOURCE, id: '123' });
     expect(result.height).toBe(1080);
+    expect(result.width).toBe(1920);
     // 详情接口 + m3u8，仅此两次：多码率源没有理由再拉分片
     expect(urls()).toEqual([
       'https://api.test/api.php/provide/vod?ac=videolist&ids=123',
@@ -223,6 +224,7 @@ describe('probeQuality 降级到分片解析', () => {
 
     const result = await probeQuality({ source: SOURCE, id: '123' });
     expect(result.height).toBe(1080);
+    expect(result.width).toBe(1920); // 分片 SPS 的 width 也要带回，长边定档靠它
     // 关键：m3u8 里的 seg0.ts 是相对路径，必须按播放列表地址拼对
     expect(urls()).toContain('https://cdn.test/2024/01/abc/seg0.ts');
   });

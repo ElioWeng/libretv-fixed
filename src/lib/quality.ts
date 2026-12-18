@@ -3,17 +3,18 @@
  *
  * 画质信息不在 CMS 搜索接口里，只存在于 m3u8 内部（#EXT-X-STREAM-INF 的 RESOLUTION），
  * 因此只能「探测」（拉 m3u8 解析）或「实测」（播放器解码后读 videoHeight）。
- * 本模块只负责这两个来源产出的高度值如何命名与存放，不负责获取。
+ * 本模块只负责这两个来源产出的宽高值如何命名与存放，不负责获取。
+ * 定档按长边：宽银幕片 1920×800 的高度只有 800，只看高度会误标 720P，实际是 1080P 档。
  */
 
 import type { QualityEntry } from './types';
 
-/** 画质缓存有效期：源站换片源的概率低，30 天内直接复用 */
-export const QUALITY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** 画质缓存有效期：源站换片源的概率低，7 天内直接复用（原 30 天，错标锁死太久） */
+export const QUALITY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * 探测失败结果的缓存有效期。
- * 失败原因多为瞬时（超时/限流/防盗链偶发拒绝），不能像成功结果那样存 30 天，
+ * 失败原因多为瞬时（超时/限流/防盗链偶发拒绝），不能像成功结果那样存 7 天，
  * 否则偶发失败会被当成永久结论，用户再也看不到画质。
  */
 export const QUALITY_FAIL_TTL_MS = 2 * 60 * 1000;
@@ -53,23 +54,45 @@ export function isQualityEntryFresh(entry: QualityEntry, now = Date.now()): bool
   return now - entry.timestamp < ttl;
 }
 
-/** 缓存键：按「源 + 影片」，同一源的不同剧画质不同，不能按源整体记录 */
+/**
+ * 缓存键：按「源 + 影片」，同一源的不同剧画质不同，不能按源整体记录。
+ * v2 前缀：旧版只存 height，1920×800 被误标 720P 且成功缓存长达 30 天；
+ * 换前缀让旧错标自动作废、重新探测（store 迁移 v10 也会整表清掉，双保险）。
+ */
 export function qualityKey(sourceKey: string, vodId: string): string {
-  return `${sourceKey}:${vodId}`;
+  return `v2:${sourceKey}:${vodId}`;
+}
+
+/** 长边（定档与比较的统一口径）；只有 height 时退化为 height 本身 */
+export function qualityLongEdge(entry: { width?: number; height?: number }): number {
+  return Math.max(entry.width ?? 0, entry.height ?? 0);
 }
 
 /**
  * 档位容差：与档位值的偏差在此比例内才算同一档。
  *
- * 采集站普遍对片源做裁切（1920×1080 → 1924×1040、1920×960 这类），
- * 严格「必须 ≥ 档位值」会把 1040、960 都打成 720P，与用户观感相反。
- * 15% 覆盖常见的裁边与等比缩放（960 距 1080 差 11%），
- * 又足以挡住反向误判：144 不会被抬成 360P。
+ * 采集站普遍对片源做裁切/等比缩放（1920×1080 → 1924×1040、1880×800 这类），
+ * 严格「必须 ≥ 档位值」会把它们打低一档，与用户观感相反。
+ * 15% 覆盖常见的裁边与缩放，又足以挡住反向误判：144 不会被抬成 360P。
  */
 const TIER_TOLERANCE = 0.15;
 
-/** 档位表：高度 → 标签 */
-const TIERS: ReadonlyArray<readonly [number, string]> = [
+/**
+ * 档位表（长边 → 标签）：1920 长边即 1080P 档，不论高度是 1080 还是宽银幕的 800；
+ * 竖屏 720×1280 长边 1280 仍是 720P。854/640 是 480P/360P 的标准长边。
+ */
+const LONG_EDGE_TIERS: ReadonlyArray<readonly [number, string]> = [
+  [3840, '4K'],
+  [2560, '2K'],
+  [1920, '1080P'],
+  [1280, '720P'],
+  [960, '540P'],
+  [854, '480P'],
+  [640, '360P'],
+];
+
+/** 只有 height 时的旧档位表（码率推断/旧数据无 width）：高度 → 标签 */
+const HEIGHT_TIERS: ReadonlyArray<readonly [number, string]> = [
   [2160, '4K'],
   [1440, '2K'],
   [1080, '1080P'],
@@ -79,20 +102,30 @@ const TIERS: ReadonlyArray<readonly [number, string]> = [
   [360, '360P'],
 ];
 
+function nearestTier(
+  value: number,
+  tiers: ReadonlyArray<readonly [number, string]>
+): string | undefined {
+  let best: readonly [number, string] | undefined;
+  for (const tier of tiers) {
+    const [tierValue] = tier;
+    if (Math.abs(tierValue - value) > tierValue * TIER_TOLERANCE) continue;
+    if (!best || Math.abs(tierValue - value) < Math.abs(best[0] - value)) best = tier;
+  }
+  return best?.[1];
+}
+
 /**
- * 高度 → 展示标签：就近取档。
- * 2160 及以上统称 4K（2K/1440 单独一档，避免 1440 被误标成 1080P）。
+ * 宽高 → 展示标签：有 width 时按长边就近取档（1920×800 → 1080P、720×1280 → 720P）；
+ * 无 width 时按 height 就近取档（兼容码率推断与旧数据）。
  * 偏差超过 15% 的按原样展示（如 144 → 144P、240 → 240P）。
  */
-export function qualityLabel(height?: number): string | undefined {
+export function qualityLabel(height?: number, width?: number): string | undefined {
   if (!height || height <= 0) return undefined;
-  let best: readonly [number, string] | undefined;
-  for (const tier of TIERS) {
-    const [value] = tier;
-    if (Math.abs(value - height) > value * TIER_TOLERANCE) continue;
-    if (!best || Math.abs(value - height) < Math.abs(best[0] - height)) best = tier;
+  if (width && width > 0) {
+    return nearestTier(Math.max(width, height), LONG_EDGE_TIERS) ?? `${height}P`;
   }
-  return best ? best[1] : `${height}P`;
+  return nearestTier(height, HEIGHT_TIERS) ?? `${height}P`;
 }
 
 /** 缓存条目上限（按「源 + 影片」计）：每部剧 × 每个源一条，需防无上限膨胀 */
@@ -122,8 +155,10 @@ export function mergeQualityEntries(
     const prev = next[key];
     if (prev?.from === 'play') {
       if (value.from !== 'play') continue;
-      const best = Math.max(prev.height ?? 0, value.height ?? 0);
-      next[key] = { from: 'play', height: best || undefined, timestamp: now };
+      // 按长边比大小并保留胜者的整对宽高：只取 max(height) 会丢 width，
+      // 1920×800 的实测又会被标回 720P
+      const winner = qualityLongEdge(value) >= qualityLongEdge(prev) ? value : prev;
+      next[key] = { from: 'play', height: winner.height, width: winner.width, timestamp: now };
       continue;
     }
     if (prev?.from === 'probe' && value.from === 'probe' && prev.height !== undefined && value.height === undefined) {
@@ -171,15 +206,16 @@ export function describeQualityBadge(
 ): QualityBadgeView | undefined {
   if (loading) return { kind: 'loading', title: '正在探测画质…', retryable: false };
   if (!entry) return undefined;
-  const label = qualityLabel(entry.height);
+  const label = qualityLabel(entry.height, entry.width);
   if (label) {
+    const res = entry.width ? `${entry.width}×${entry.height}` : `${entry.height}P`;
     return {
       kind: 'value',
       label,
       title:
         entry.from === 'play'
-          ? `播放实测的真实分辨率（${entry.height}P）`
-          : `解析播放列表得到的档位（${entry.height}P）`,
+          ? `播放实测的真实分辨率（${res}）`
+          : `解析播放列表得到的档位（${res}）`,
       retryable: false,
     };
   }
@@ -221,7 +257,7 @@ export interface QualitySummary {
  * 传入 undefined 的条目（尚未探测）不计入 total，避免进度分母虚高。
  */
 export function summarizeQuality(entries: Array<QualityEntry | undefined>): QualitySummary {
-  let bestHeight: number | undefined;
+  let best: QualityEntry | undefined;
   let known = 0;
   let failed = 0;
   let total = 0;
@@ -230,12 +266,13 @@ export function summarizeQuality(entries: Array<QualityEntry | undefined>): Qual
     total += 1;
     if (entry.height !== undefined && entry.height > 0) {
       known += 1;
-      if (bestHeight === undefined || entry.height > bestHeight) bestHeight = entry.height;
+      // 按长边比：1920×800（1080P 档）应压过 1280×720，不能只比 height
+      if (best === undefined || qualityLongEdge(entry) > qualityLongEdge(best)) best = entry;
     } else if (entry.error) {
       failed += 1;
     }
   }
-  return { best: qualityLabel(bestHeight), known, failed, total };
+  return { best: qualityLabel(best?.height, best?.width), known, failed, total };
 }
 
 /**

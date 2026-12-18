@@ -9,6 +9,8 @@ export const runtime = 'nodejs';
 
 interface QualityBody {
   items?: unknown;
+  /** 补探/手动重试：绕过失败缓存（成功缓存仍命中），否则超时重试会被 2 分钟失败缓存吞掉 */
+  force?: unknown;
 }
 
 /** 单次请求最多探测的条目数：一张卡片展开最多十几个源，留足余量且防止被刷 */
@@ -16,10 +18,11 @@ const MAX_ITEMS = 50;
 
 /**
  * 并发上限：一次打满十几个源容易触发源站限流，也会把服务端出站连接占满。
- * 小内存 VPS 上并发过高时，探测峰值（64KB 文本 + 分片 + AES key）容易把容器顶到 OOM，
- * 表现为浏览器整条 fetch 失败；降到 3 换取稳定，单批最坏时长仍在客户端看门狗（60s）内。
+ * 单条探测峰值仅 64KB 文本 + 96KB 分片前缀，5 并发内存可忽略；
+ * 同 host 仍受 host-gate 的 per-host 3 并发约束，不会把单个源站打满。
+ * 原 3 并发时十几个源要排多轮、慢源拖满看门狗导致多源未测到，故提到 5。
  */
-const CONCURRENCY = 3;
+const CONCURRENCY = 5;
 
 /** 探测成功缓存 30 分钟：源站短期内不会给同一部剧换片源 */
 const OK_CACHE_TTL = 30 * 60 * 1000;
@@ -28,6 +31,7 @@ const OK_CACHE_TTL = 30 * 60 * 1000;
 const FAIL_CACHE_TTL = 2 * 60 * 1000;
 
 interface CachedProbe {
+  width?: number;
   height?: number;
   error?: string;
 }
@@ -42,7 +46,8 @@ function isProbeItem(v: unknown): v is QualityProbeItem {
 }
 
 function cacheKey(item: QualityProbeItem): string {
-  return `quality:${item.source.url.replace(/\/+$/, '')}|${item.source.detail ?? ''}|${item.id}`;
+  // v2：旧缓存只有 height（1920×800 误标 720P），换前缀作废
+  return `quality:v2:${item.source.url.replace(/\/+$/, '')}|${item.source.detail ?? ''}|${item.id}`;
 }
 
 /** 定长并发池：逐个取任务，worker 内部自行兜住异常 */
@@ -87,6 +92,7 @@ export async function POST(req: Request) {
   }
 
   const isStream = new URL(req.url).searchParams.get('stream') === '1';
+  const force = body.force === true;
 
   // 同一「源地址 + detail + 影片」的探测按进程内合并：缓存只在探测完成后才写入，
   // 并发的重复条目会同时 miss、各打一遍源站，缓存本身挡不住。
@@ -97,8 +103,9 @@ export async function POST(req: Request) {
   const resolveItem = async (item: QualityProbeItem): Promise<QualityProbeResult> => {
     const key = cacheKey(item);
     const cached = getCache<CachedProbe>(key);
-    if (cached) {
-      return { sourceKey: item.source.key, vodId: item.id, height: cached.height, error: cached.error };
+    // force（超时补探/手动重试）只绕过失败缓存：成功结论仍命中，不白打源站
+    if (cached && !(force && cached.error)) {
+      return { sourceKey: item.source.key, vodId: item.id, width: cached.width, height: cached.height, error: cached.error };
     }
     let pending = inflight.get(key);
     if (!pending) {
@@ -108,7 +115,7 @@ export async function POST(req: Request) {
           // 只限单请求内的 CONCURRENCY 挡不住「多用户 × 单请求并发」的叠加冲击。
           // 排队等待不占用 probeQuality 内部的 8s 死线（超时在拿到名额后才起算）
           const result = await withHostLimit(item.source.url, () => probeQuality(item, req.signal));
-          const value: CachedProbe = { height: result.height, error: result.error };
+          const value: CachedProbe = { width: result.width, height: result.height, error: result.error };
           // 「测不出」（height 缺失且无 error）同样是有效结论，也要缓存，
           // 否则单码率源每次展开都会被重复探测一遍
           setCache(key, value, result.error ? FAIL_CACHE_TTL : OK_CACHE_TTL);
@@ -121,7 +128,7 @@ export async function POST(req: Request) {
       inflight.set(key, pending);
     }
     const value = await pending;
-    return { sourceKey: item.source.key, vodId: item.id, height: value.height, error: value.error };
+    return { sourceKey: item.source.key, vodId: item.id, width: value.width, height: value.height, error: value.error };
   };
 
   if (!isStream) {

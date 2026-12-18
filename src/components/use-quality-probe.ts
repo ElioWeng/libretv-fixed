@@ -42,6 +42,7 @@ function getSharedQueue(): ProbeQueue {
 }
 
 const toEntry = (result: QualityProbeResult): QualityEntry => ({
+  width: result.width,
   height: result.height,
   from: 'probe',
   error: result.error,
@@ -239,7 +240,9 @@ export function useQualityProbe(sources?: SourceConfig[]) {
             if (!entry.error) retriedRef.current.delete(key);
             mark([key], false);
           },
-          controller.signal
+          controller.signal,
+          // 补探/重试带 force：服务端绕过 2 分钟失败缓存，否则这次重试等于没发
+          force
         )
         .catch((err: unknown) => {
           // 主动中止（新批接管 / 组件卸载）不是探测结论，保持「未知」

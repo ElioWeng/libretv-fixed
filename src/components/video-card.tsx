@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SearchResultItem, SourceConfig } from '@/lib/types';
 import { useAppStore } from '@/lib/store';
-import { qualityKey } from '@/lib/quality';
+import { qualityKey, qualityLongEdge } from '@/lib/quality';
 import { compactRemarks, formatRemarks, inferGroupRemarks } from '@/lib/remarks';
 import { cn } from '@/lib/utils';
 import { SmartImage } from './smart-image';
@@ -123,9 +123,16 @@ export function AggregatedCard({
 
   // 展开面板按画质降序（同级保持原有源顺序）：探到一个更好的就往上走，
   // 用户不必自己横向比较三行灰字。没探到 / 未探到的排在最后。
-  const heightOf = (item: SearchResultItem) => qualities[qualityKey(item.sourceKey, item.vodId)]?.height ?? 0;
+  // 按长边排序：1920×800（1080P 档）应排在 1280×720 前面，只比 height 会排反
+  const heightOf = (item: SearchResultItem) => {
+    const e = qualities[qualityKey(item.sourceKey, item.vodId)];
+    return e ? qualityLongEdge(e) : 0;
+  };
   const sortedItems = useMemo(() => {
-    const height = (item: SearchResultItem) => qualities[qualityKey(item.sourceKey, item.vodId)]?.height ?? 0;
+    const height = (item: SearchResultItem) => {
+      const e = qualities[qualityKey(item.sourceKey, item.vodId)];
+      return e ? qualityLongEdge(e) : 0;
+    };
     return group.items
       .map((item, index) => ({ item, index }))
       .sort((a, b) => height(b.item) - height(a.item) || a.index - b.index)

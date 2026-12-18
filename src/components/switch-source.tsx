@@ -326,7 +326,8 @@ export function SwitchSourceModal({
                   const isCurrent = isCurrentCandidate(c, currentSourceKey, currentVodId);
                   const key = candidateKey(c);
                   const active = selected === c;
-                  const qLabel = qualityLabel(qualities[qualityKey(c.source.key, c.result.vodId)]?.height);
+                  const qEntry = qualities[qualityKey(c.source.key, c.result.vodId)];
+                  const qLabel = qualityLabel(qEntry?.height, qEntry?.width);
                   return (
                     <button
                       key={key}
