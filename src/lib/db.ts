@@ -146,6 +146,18 @@ export async function removeHistory(sourceKey: string, vodId: string): Promise<v
   await db.history.delete(`${sourceKey}_${vodId}`);
 }
 
+/** 移除「继续观看」单条：历史 + 该剧全部集的进度一起删，避免重开时旧进度复活 */
+export async function removeHistoryAndProgress(sourceKey: string, vodId: string): Promise<void> {
+  const prefix = `${sourceKey}_${vodId}_`;
+  const progressKeys = await db.progress
+    .filter((p) => p.key.startsWith(prefix))
+    .primaryKeys();
+  await Promise.all([
+    db.history.delete(`${sourceKey}_${vodId}`),
+    progressKeys.length > 0 ? db.progress.bulkDelete(progressKeys) : Promise.resolve(),
+  ]);
+}
+
 export async function clearAllHistory(): Promise<void> {
   // 一并清进度表：否则从历史重新打开时可能取到已清空的旧进度
   await Promise.all([db.history.clear(), db.progress.clear()]);

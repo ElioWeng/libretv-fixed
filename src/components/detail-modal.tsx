@@ -155,7 +155,7 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
         ref={panelRef}
         tabIndex={-1}
         // 手机：贴底全宽底部面板（顶部圆角 + 安全区）；平板/桌面：居中弹窗
-        className="bg-surface-raised rounded-t-2xl sm:rounded-xl w-full max-w-3xl shadow-2xl animate-slide-up outline-none max-h-[92dvh] sm:max-h-none flex flex-col"
+        className="glass-strong rounded-t-2xl sm:rounded-xl w-full max-w-3xl animate-glass-in outline-none max-h-[92dvh] sm:max-h-none flex flex-col"
         role="dialog"
         aria-modal="true"
         aria-label={`${item.name} 详情`}

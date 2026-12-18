@@ -16,6 +16,7 @@ import { useToast } from '@/components/toast';
 import { EmptyState } from '@/components/states';
 import { Icon } from '@/components/icon';
 import { SiteFooter } from '@/components/site-footer';
+import { ContinueWatching } from '@/components/continue-watching';
 
 /**
  * 首页：搜索（URL ?s= 驱动，可后退/分享）+ 豆瓣推荐。
@@ -197,7 +198,7 @@ function HomeContent() {
             className="pointer-events-none absolute inset-x-0 top-0 h-[420px] -z-10"
             style={{
               background:
-                'radial-gradient(60% 60% at 50% 0%, rgba(35,173,229,0.10) 0%, rgba(35,173,229,0.03) 45%, transparent 75%)',
+                'radial-gradient(60% 60% at 50% 0%, rgba(35,173,229,0.14) 0%, rgba(35,173,229,0.04) 45%, transparent 75%), radial-gradient(40% 50% at 85% 10%, rgba(255,60,120,0.08) 0%, transparent 70%)',
             }}
           />
         )}
@@ -231,8 +232,8 @@ function HomeContent() {
                   searchHistory.visible
                     ? // 展开时：外框（含上圆角）沿用输入框的聚焦样式不变，只把底边改为内部分隔线，
                       // 使输入区在展开状态下仍是边界清晰的独立输入框，而非与列表糊成一片
-                      'rounded-t-xl rounded-b-none border-accent border-b-line bg-surface-raised'
-                    : 'rounded-xl border-line bg-chip focus-within:border-accent focus-within:ring-1 focus-within:ring-accent/40'
+                      'glass-strong rounded-t-xl rounded-b-none border-accent border-b-line'
+                    : 'glass rounded-xl focus-within:border-accent focus-within:ring-1 focus-within:ring-accent/40'
                 )}
               >
                 <input
@@ -386,6 +387,9 @@ function HomeContent() {
             )}
           </section>
         )}
+
+        {/* 继续观看（有搜索时隐藏；无观看记录时组件自身不渲染） */}
+        {!urlQuery && <ContinueWatching />}
 
         {/* 首页推荐（有搜索时隐藏） */}
         {!urlQuery && (

@@ -42,7 +42,7 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-surface/90 backdrop-blur border-b border-line">
+      <header className="sticky top-0 z-40 glass border-x-0 border-t-0">
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center gap-2 sm:gap-3">
           <Link href="/" aria-label="LibreTV 首页" className="flex items-center shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -148,7 +148,7 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
         {menuOpen && (
           <nav
             aria-label="主菜单"
-            className="sm:hidden border-t border-line bg-surface/95 backdrop-blur px-3 py-2 pb-[calc(0.5rem_+_env(safe-area-inset-bottom))] animate-fade-in"
+            className="sm:hidden glass border-x-0 border-b-0 px-3 py-2 pb-[calc(0.5rem_+_env(safe-area-inset-bottom))] animate-fade-in"
           >
             {/* 直播页顶栏有搜索框（<sm 隐藏）：这里补一个入口，进了直播页再搜频道 */}
             <div className="grid grid-cols-2 gap-1.5">
@@ -177,7 +177,7 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
                 下载管理
               </MenuAction>
             </div>
-            <div className="mt-1.5 flex items-center justify-between rounded-lg bg-chip px-3 py-2">
+            <div className="mt-1.5 flex items-center justify-between rounded-lg glass-card px-3 py-2">
               <span className="text-xs text-muted">外观主题</span>
               <ThemeToggle />
             </div>

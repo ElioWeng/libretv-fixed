@@ -224,7 +224,7 @@ export function Drawer({
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          'absolute right-0 top-0 h-full w-full bg-surface-raised border-l border-line flex flex-col outline-none',
+          'absolute right-0 top-0 h-full w-full glass-strong border-y-0 border-r-0 flex flex-col outline-none',
           'transition-transform duration-200 ease-out',
           width,
           !modal && 'pointer-events-auto shadow-2xl',
@@ -264,7 +264,7 @@ export function Drawer({
             <Icon name="close" />
           </button>
         </div>
-        {subheader && <div className="shrink-0 px-4 py-2.5 border-b border-line bg-surface-raised">{subheader}</div>}
+        {subheader && <div className="shrink-0 px-4 py-2.5 border-b border-line">{subheader}</div>}
         {/* 唯一滚动区：内容再长也只在这一层滚动，避免与列表内滚形成嵌套滚动 */}
         <div
           ref={contentRef}
@@ -272,7 +272,7 @@ export function Drawer({
         >
           {children}
         </div>
-        {footer && <div className="shrink-0 border-t border-line bg-surface-raised px-4 py-3">{footer}</div>}
+        {footer && <div className="shrink-0 border-t border-line px-4 py-3">{footer}</div>}
       </div>
     </div>
   );

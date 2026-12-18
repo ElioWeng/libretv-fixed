@@ -32,6 +32,12 @@
   --c-success-solid: 21 128 61;    /* green-700 */
   --c-warning-solid: 180 83 9;     /* amber-700 */
   --c-info-solid: 29 78 216;       /* blue-700 */
+  /* 液态玻璃（浅色）：白雾半透明 + 白高光边 */
+  --glass-bg: rgb(255 255 255 / 0.68);
+  --glass-bg-strong: rgb(255 255 255 / 0.82);
+  --glass-border: rgb(255 255 255 / 0.65);
+  --glass-highlight: rgb(255 255 255 / 0.9);
+  --glass-shadow: 0 8px 32px rgb(15 23 42 / 0.10);
   color-scheme: light;
 }
 
@@ -63,6 +69,12 @@
   --c-success-solid: 21 128 61;    /* green-700 */
   --c-warning-solid: 180 83 9;     /* amber-700 */
   --c-info-solid: 29 78 216;       /* blue-700 */
+  /* 液态玻璃（暗色）：深蓝雾半透明 + 细白高光边，底色足够深保证文字对比度 */
+  --glass-bg: rgb(20 28 41 / 0.58);
+  --glass-bg-strong: rgb(20 28 41 / 0.78);
+  --glass-border: rgb(255 255 255 / 0.12);
+  --glass-highlight: rgb(255 255 255 / 0.10);
+  --glass-shadow: 0 8px 32px rgb(0 0 0 / 0.35);
   color-scheme: dark;
 }
 
@@ -82,8 +94,51 @@ body {
 }
 
 @layer components {
+  /*
+   * 液态玻璃：半透明磨砂 + 1px 高光边 + 内侧顶部高光。
+   * blur 只给浮层（导航/弹窗/抽屉/下拉/搜索框），半径克制防 iPhone 掉帧；
+   * 不支持 backdrop-filter 时回退到更实的底色保证可读。
+   */
+  .glass {
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  }
+  .glass-strong {
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .glass {
+      background: var(--glass-bg);
+      -webkit-backdrop-filter: blur(16px) saturate(1.4);
+      backdrop-filter: blur(16px) saturate(1.4);
+    }
+    .glass-strong {
+      -webkit-backdrop-filter: blur(20px) saturate(1.4);
+      backdrop-filter: blur(20px) saturate(1.4);
+    }
+  }
+  /* 卡片玻璃：只做半透明+高光边，不加 blur——搜索结果一屏几十张，
+     逐张 backdrop-filter 在 iPhone 上滚动必掉帧 */
+  .glass-card {
+    background: rgb(var(--c-card) / 0.72);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight);
+  }
   .card {
-    @apply bg-card border border-line rounded-lg overflow-hidden transition-all duration-200;
+    @apply rounded-lg overflow-hidden transition-all duration-200;
+    background: rgb(var(--c-card) / 0.72);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight);
+  }
+  .scrollbar-none {
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
   }
   .btn {
     @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed;
@@ -153,6 +208,23 @@ body {
 @keyframes live-breathe {
   0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
   50% { opacity: 0.55; box-shadow: 0 0 0 4px rgba(239, 68, 68, 0); }
+}
+
+/*
+ * 液态玻璃入场：轻量弹簧（transform/opacity，GPU 合成，不动画 blur 防掉帧）。
+ * cubic-bezier 带轻微过冲模拟弹簧；系统开启「减弱动态效果」时禁用。
+ */
+@keyframes glass-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-glass-in {
+  animation: glass-in 0.45s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-glass-in {
+    animation: none;
+  }
 }
 
 /*
