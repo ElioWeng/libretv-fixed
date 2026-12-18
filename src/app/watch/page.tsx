@@ -40,7 +40,9 @@ import {
   upsertHistory,
   db,
 } from '@/lib/db';
-import { cn, formatTime } from '@/lib/utils';
+import { buildWatchUrl, cn, formatTime } from '@/lib/utils';
+import { MAX_AUTO_SWITCHES, alignedEpisodeIndex } from '@/lib/playback-assist';
+import type { SourceConfig } from '@/lib/types';
 
 /**
  * 播放页（唯一入口，替代旧版 watch.html → player.html 跳转链）。
@@ -208,6 +210,84 @@ function WatchContent() {
     if (autoNextTimer.current) clearTimeout(autoNextTimer.current);
   }, []);
 
+  // 自动切源防循环：同一剧同一集会话内最多自动切 MAX_AUTO_SWITCHES 次，
+  // 超限改弹手动面板；计数存 sessionStorage，换源跳转后仍生效。
+  const autoSwitchingRef = useRef(false);
+  const handleRequestSwitchSource = useCallback(
+    async (reason: string, position: number, mode: 'auto' | 'manual') => {
+      if (mode === 'manual') {
+        setSwitchOpen(true);
+        return;
+      }
+      const guardKey = `ltv-auto-switch:${videoTitle}:${currentIndex}`;
+      const used = Number(sessionStorage.getItem(guardKey) || '0') || 0;
+      if (used >= MAX_AUTO_SWITCHES) {
+        toast('已自动换源多次仍不可用，请手动选源', 'warning');
+        setSwitchOpen(true);
+        return;
+      }
+      if (autoSwitchingRef.current) return;
+      autoSwitchingRef.current = true;
+      try {
+        toast(`当前源不可用（${reason}），正在自动换源...`, 'info');
+        const st = useAppStore.getState();
+        const seen = new Set<string>();
+        const sources = st.selectedKeys
+          .map((key) => resolveSource(st, key))
+          .filter((x): x is SourceConfig => {
+            if (!x || seen.has(x.key) || x.key === sourceKey) return false;
+            seen.add(x.key);
+            return true;
+          });
+        const { list } = await api.search(videoTitle, sources, st.yellowFilter);
+        const title = videoTitle.trim();
+        const candidates: { source: SourceConfig; vodId: string; name: string }[] = [];
+        for (const src of sources) {
+          const hits = list.filter((r) => r.sourceKey === src.key);
+          const exact =
+            hits.find((r) => (r.name || '').trim() === title) ??
+            hits.find((r) => (r.name || '').trim().startsWith(title));
+          if (exact) candidates.push({ source: src, vodId: exact.vodId, name: exact.name });
+        }
+        // 并发测速，挑响应最快且有集数的源
+        const tested = await Promise.all(
+          candidates.map(async (c) => {
+            const r = await api.detailSpeed(c.vodId, c.source);
+            return { ...c, ok: r.ok, ms: r.ms ?? 99_999, episodes: r.detail?.episodes.length ?? 0 };
+          })
+        );
+        const best = tested
+          .filter((c) => c.ok && c.episodes > 0)
+          .sort((a, b) => a.ms - b.ms)[0];
+        if (!best) {
+          toast('没有找到可用的其他源，请手动选源', 'warning');
+          setSwitchOpen(true);
+          return;
+        }
+        sessionStorage.setItem(guardKey, String(used + 1));
+        const targetIndex = alignedEpisodeIndex(currentIndex, best.episodes);
+        toast(`已自动切到「${best.source.name}」第 ${targetIndex + 1} 集`, 'success');
+        router.push(
+          buildWatchUrl({
+            sourceKey: best.source.key,
+            vodId: best.vodId,
+            index: targetIndex,
+            title: best.name || videoTitle,
+            sourceUrl: best.source.url,
+            detail: best.source.detail,
+            position,
+          })
+        );
+      } catch {
+        toast('自动换源失败，请手动选源', 'error');
+        setSwitchOpen(true);
+      } finally {
+        autoSwitchingRef.current = false;
+      }
+    },
+    [videoTitle, currentIndex, sourceKey, router, toast]
+  );
+
   const handleEnded = useCallback(() => {
     if (vodId) clearProgress(sourceKey, vodId, currentIndex).catch(() => {});
     if (store.autoplayNext && currentIndex < episodes.length - 1) {
@@ -349,6 +429,7 @@ function WatchContent() {
                   nextUrl={currentIndex + 1 < episodes.length ? episodes[currentIndex + 1] : undefined}
                   nextEpisodeKey={currentIndex + 1 < episodes.length ? `${sourceKey}:${vodId}:${currentIndex + 1}` : undefined}
                   getRestorePosition={getRestorePosition}
+                  onRequestSwitchSource={handleRequestSwitchSource}
                   onTimeUpdate={handleProgress}
                   onPause={handleProgress}
                   onEnded={handleEnded}
@@ -494,6 +575,7 @@ function WatchContent() {
           currentSourceKey={sourceKey}
           currentVodId={vodId}
           currentIndex={currentIndex}
+          currentPosition={playerApiRef.current?.getCurrentTime() ?? 0}
           onClose={() => setSwitchOpen(false)}
         />
       )}

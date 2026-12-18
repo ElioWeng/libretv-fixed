@@ -10,7 +10,9 @@ import { SmartImage } from './smart-image';
 import { useAppStore, resolveSource } from '@/lib/store';
 import { useToast } from './toast';
 import { cn } from '@/lib/utils';
-import { addSearchHistory } from '@/lib/db';
+import { addSearchHistory, db, type HistoryEntry } from '@/lib/db';
+import { resumeEpisodeIndex } from '@/lib/playback-assist';
+import { formatTime } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { EmptyState, ErrorState, LoadingState } from './states';
 import { useFocusTrap } from './use-focus-trap';
@@ -30,6 +32,16 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
   const [error, setError] = useState('');
   const [reversed, setReversed] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
+  // 本源本剧的观看历史：有进度时给「继续播放」入口（上次集数+秒数）
+  const [history, setHistory] = useState<HistoryEntry | null>(null);
+  useEffect(() => {
+    if (!item) { setHistory(null); return; }
+    let cancelled = false;
+    db.history.get(`${item.sourceKey}_${item.vodId}`)
+      .then((h) => { if (!cancelled) setHistory(h ?? null); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [item]);
   const abortRef = useRef<AbortController | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -93,7 +105,7 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
   const episodes = detail ? (reversed ? [...detail.episodes].reverse() : detail.episodes) : [];
   const info = detail?.videoInfo;
 
-  const play = (index: number) => {
+  const play = (index: number, position?: number) => {
     if (!detail || !detail.episodes[index]) return;
     addSearchHistory(item.name).catch(() => {});
     router.push(
@@ -103,9 +115,16 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
         index,
         title: item.name,
         sourceUrl: item.sourceUrl,
+        position,
       })
     );
   };
+
+  const resumeIndex = detail ? resumeEpisodeIndex(history, detail.episodes.length) : null;
+  const resumePosition =
+    resumeIndex !== null && history && resumeIndex === history.episodeIndex
+      ? history.playbackPosition
+      : 0;
 
   const copyLinks = async () => {
     if (!detail) return;
@@ -198,6 +217,15 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
 
               {episodes.length > 0 ? (
                 <>
+                  {resumeIndex !== null && (
+                    <button
+                      className="btn-primary btn-sm mb-3"
+                      onClick={() => play(resumeIndex, resumePosition)}
+                    >
+                      继续播放 第 {resumeIndex + 1} 集
+                      {resumePosition > 10 ? ` · ${formatTime(resumePosition)}` : ''}
+                    </button>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
                       <button
@@ -224,7 +252,8 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
                       return (
                         <button
                           key={realIndex}
-                          className="btn-ghost btn-sm !px-1 text-center"
+                          className={cn('btn-ghost btn-sm !px-1 text-center', realIndex === resumeIndex && 'ring-1 ring-accent text-accent')}
+                          title={realIndex === resumeIndex ? '上次看到这里' : undefined}
                           onClick={() => play(realIndex)}
                         >
                           {realIndex + 1}

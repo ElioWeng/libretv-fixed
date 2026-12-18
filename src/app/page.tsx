@@ -171,6 +171,14 @@ function HomeContent() {
       .map((o) => ({ sourceKey: o.sourceKey, error: o.error || '请求失败', timedOut: o.timedOut }));
   // 跨源同名聚合：同名影片合并为一张卡片，展开后可选择具体来源
   const groups = useMemo(() => aggregateResults(list), [list]);
+  // 各源本次搜索耗时：卡片展开列表按速度排序（快源在前），流式结算时逐源记录
+  const sourceMs = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const o of streamedOutcomes) {
+      if (o.ok && typeof o.ms === 'number') map[o.sourceKey] = o.ms;
+    }
+    return map;
+  }, [streamedOutcomes]);
 
   // 分批渲染：新一次搜索（groups 变化）时重置回首批
   const [visibleCount, setVisibleCount] = useState(RESULT_PAGE_SIZE);
@@ -350,6 +358,7 @@ function HomeContent() {
                       key={group.key}
                       group={group}
                       sources={querySources}
+                      sourceMs={sourceMs}
                       onOpen={(item) => setDetailItem(item)}
                     />
                   ))}

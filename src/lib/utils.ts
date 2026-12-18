@@ -101,6 +101,8 @@ export function buildWatchUrl(params: {
   episodeUrl?: string;
   sourceUrl?: string;
   detail?: string;
+  /** 续播秒数（换源/继续播放时带上，播放页优先于本地进度） */
+  position?: number;
 }): string {
   const sp = new URLSearchParams();
   sp.set('source', params.sourceKey);
@@ -110,5 +112,8 @@ export function buildWatchUrl(params: {
   if (params.episodeUrl) sp.set('url', params.episodeUrl);
   if (params.sourceUrl) sp.set('sourceUrl', params.sourceUrl);
   if (params.detail) sp.set('detail', params.detail);
+  if (typeof params.position === 'number' && params.position > 10) {
+    sp.set('position', String(Math.floor(params.position)));
+  }
   return `/watch?${sp.toString()}`;
 }

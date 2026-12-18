@@ -7,6 +7,7 @@ import type { SourceConfig, SearchResultItem } from '@/lib/types';
 import { buildWatchUrl, cn } from '@/lib/utils';
 import { useAppStore, resolveSource } from '@/lib/store';
 import { qualityKey, qualityLabel } from '@/lib/quality';
+import { alignedEpisodeIndex } from '@/lib/playback-assist';
 import { useToast } from './toast';
 import { Icon } from './icon';
 import { SmartImage } from './smart-image';
@@ -41,12 +42,15 @@ export function SwitchSourceModal({
   currentSourceKey,
   currentVodId,
   currentIndex,
+  currentPosition = 0,
   onClose,
 }: {
   currentTitle: string;
   currentSourceKey: string;
   currentVodId: string;
   currentIndex: number;
+  /** 当前播放秒数：换源后同集同位置续播 */
+  currentPosition?: number;
   onClose: () => void;
 }) {
   const store = useAppStore();
@@ -245,7 +249,7 @@ export function SwitchSourceModal({
       toast('该源无可用播放资源', 'warning');
       return;
     }
-    const targetIndex = currentIndex < c.episodes ? currentIndex : 0;
+    const targetIndex = alignedEpisodeIndex(currentIndex, c.episodes);
     onClose(); // 先关闭面板，避免路由参数变化后弹窗残留旧数据
     router.push(
       buildWatchUrl({
@@ -255,6 +259,7 @@ export function SwitchSourceModal({
         title: c.result.name || currentTitle,
         sourceUrl: c.source.url,
         detail: c.source.detail,
+        position: currentPosition,
       })
     );
   };

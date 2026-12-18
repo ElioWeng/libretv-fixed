@@ -6,6 +6,7 @@ import { useAppStore } from '@/lib/store';
 import { qualityKey, qualityLongEdge } from '@/lib/quality';
 import { compactRemarks, formatRemarks, inferGroupRemarks } from '@/lib/remarks';
 import { cn } from '@/lib/utils';
+import { sortBySourceSpeed } from '@/lib/playback-assist';
 import { SmartImage } from './smart-image';
 import { QualityBadge } from './quality-badge';
 import { useQualityProbe } from './use-quality-probe';
@@ -75,11 +76,14 @@ export function AggregatedCard({
   group,
   onOpen,
   sources,
+  sourceMs,
 }: {
   group: AggregatedGroup;
   onOpen: (item: SearchResultItem) => void;
   /** 完整源配置：探测画质需要 source.url / source.detail，搜索结果里只带 sourceUrl */
   sources?: SourceConfig[];
+  /** 各源本次搜索耗时（ms）：展开列表快源排前面 */
+  sourceMs?: Record<string, number>;
 }) {
   const imageProxyMode = useAppStore((s) => s.imageProxyMode);
   const customImageProxy = useAppStore((s) => s.customImageProxy);
@@ -121,23 +125,20 @@ export function AggregatedCard({
   const singleItem = multi ? undefined : group.items[0];
   const singleKey = singleItem ? qualityKey(singleItem.sourceKey, singleItem.vodId) : undefined;
 
-  // 展开面板按画质降序（同级保持原有源顺序）：探到一个更好的就往上走，
-  // 用户不必自己横向比较三行灰字。没探到 / 未探到的排在最后。
+  // 展开面板排序：响应快的源排前面（本次搜索耗时），同速再按画质长边降序。
   // 按长边排序：1920×800（1080P 档）应排在 1280×720 前面，只比 height 会排反
   const heightOf = (item: SearchResultItem) => {
     const e = qualities[qualityKey(item.sourceKey, item.vodId)];
     return e ? qualityLongEdge(e) : 0;
   };
-  const sortedItems = useMemo(() => {
-    const height = (item: SearchResultItem) => {
-      const e = qualities[qualityKey(item.sourceKey, item.vodId)];
-      return e ? qualityLongEdge(e) : 0;
-    };
-    return group.items
-      .map((item, index) => ({ item, index }))
-      .sort((a, b) => height(b.item) - height(a.item) || a.index - b.index)
-      .map((entry) => entry.item);
-  }, [group.items, qualities]);
+  const sortedItems = useMemo(
+    () =>
+      sortBySourceSpeed(group.items, sourceMs ?? {}, (item) => {
+        const e = qualities[qualityKey(item.sourceKey, item.vodId)];
+        return e ? qualityLongEdge(e) : 0;
+      }),
+    [group.items, qualities, sourceMs]
+  );
   const bestHeight = sortedItems.reduce((max, item) => Math.max(max, heightOf(item)), 0);
   // 并列最高时只强调排在第一的那一行：三个源里框两个等于没有推荐
   const firstBest = sortedItems.find((item) => bestHeight > 0 && heightOf(item) === bestHeight);
@@ -256,7 +257,7 @@ export function AggregatedCard({
         <div className="border-t border-line p-2.5 animate-fade-in">
           <div className="flex items-baseline justify-between gap-2 mb-1.5">
             <p className="text-[10px] text-faint">
-              选择来源
+              选择来源（快源在前）
               {sharedRemarks ? ` · 均 ${sharedRemarks}` : ''}
             </p>
             {progress.total > 0 &&
@@ -309,6 +310,11 @@ export function AggregatedCard({
                   aria-label={`使用 ${item.sourceName} 播放${label && !sharedRemarks ? `，${label}` : ''}`}
                 >
                   <span className="font-medium text-content truncate flex-1 min-w-0">{item.sourceName}</span>
+                  {typeof sourceMs?.[item.sourceKey] === 'number' && (
+                    <span className="text-faint shrink-0 tabular-nums" title="本次搜索响应耗时">
+                      {(sourceMs[item.sourceKey] / 1000).toFixed(1)}s
+                    </span>
+                  )}
                   <QualityBadge
                     entry={qualities[itemKey]}
                     loading={probing[itemKey]}

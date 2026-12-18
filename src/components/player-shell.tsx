@@ -5,6 +5,7 @@ import Artplayer from 'artplayer';
 import Hls, { type HlsConfig } from 'hls.js';
 
 import { PlaybackRecovery, describeHlsError } from '@/lib/playback-recovery';
+import { FIRST_FRAME_TIMEOUT_MS, STALL_PROMPT_MS, skipIntroTarget } from '@/lib/playback-assist';
 import { createHlsLoader } from '@/lib/hls-loader';
 import {
   getVideoPrefetcher,
@@ -111,8 +112,11 @@ interface PlayerShellProps {
    * 下次搜索同一部剧就能直接显示画质，不必再探测。
    */
   onQuality?: (height: number, width?: number) => void;
-  /** 恢复策略判源不可用（重试耗尽/格式硬失败）时回调：父级弹出换源面板 */
-  onRequestSwitchSource?: (reason: string) => void;
+  /**
+   * 请求换源：mode=auto 时父级自动切到下一个可用源（同集续播，有次数上限防循环），
+   * mode=manual 时父级打开换源面板。position 为当前播放秒数，换源后从此续播。
+   */
+  onRequestSwitchSource?: (reason: string, position: number, mode: 'auto' | 'manual') => void;
   /** 控制条上的上一集 / 下一集：不在播放器里也能切集，省得回到页面按钮 */
   onPrevEpisode?: () => void;
   onNextEpisode?: () => void;
@@ -157,6 +161,11 @@ export function PlayerShell({
   const videoEnhanceRef = useRef<VideoEnhanceHandle | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
+  // 卡顿/首帧超时提示条：给一键换源入口，而不是只转圈
+  const [stallPrompt, setStallPrompt] = useState('');
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const firstFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stallSnoozeUntilRef = useRef(0);
   // 起播前的品牌占位图（沿用旧版 nomedia 素材），实际开始播放后隐藏
   const [showPoster, setShowPoster] = useState(true);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -234,6 +243,34 @@ export function PlayerShell({
     setHint(text);
     if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
     hintTimerRef.current = setTimeout(() => setHint(''), 2500);
+  };
+
+  const clearStallTimers = () => {
+    if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+    if (firstFrameTimerRef.current) clearTimeout(firstFrameTimerRef.current);
+    stallTimerRef.current = null;
+    firstFrameTimerRef.current = null;
+  };
+
+  /** 起播计时：首帧超时未 playing 就提示换源（每集 loadEpisode 时重启） */
+  const armFirstFrameTimer = () => {
+    if (firstFrameTimerRef.current) clearTimeout(firstFrameTimerRef.current);
+    firstFrameTimerRef.current = setTimeout(() => {
+      if (!playbackStartedRef.current && !endedRef.current) {
+        setStallPrompt('加载超时，当前源可能不可用');
+      }
+    }, FIRST_FRAME_TIMEOUT_MS);
+  };
+
+  /** 请求换源（带当前秒数续播）；无父级回调时退回错误遮罩 */
+  const requestSwitch = (reason: string, mode: 'auto' | 'manual') => {
+    setStallPrompt('');
+    const pos = artRef.current?.currentTime;
+    propsRef.current.onRequestSwitchSource?.(
+      reason,
+      typeof pos === 'number' && Number.isFinite(pos) ? pos : 0,
+      mode
+    );
   };
 
   // 片段缓存开启时调大 hls.js 自身缓冲，缓冲之外的空窗由预取器补齐
@@ -521,12 +558,12 @@ export function PlayerShell({
           // 覆盖播放开始后的场景：起播失败走 setError 遮罩；
           // 播放中失败走回调弹换源面板（父级未提供回调时同样 setError）
           const message = `${describeHlsError(data.type, data.details)}：${decision.reason}`;
-          if (playbackStartedRef.current) {
-            showHint(message);
-            propsRef.current.onRequestSwitchSource?.(decision.reason);
-          } else {
-            setError(`视频加载失败，${message}，请尝试其他视频源`);
+          showHint(`${message}，正在自动换源...`);
+          if (!playbackStartedRef.current) {
+            setError(`视频加载失败，${message}`);
           }
+          // 自动切到下一个可用源（父级有次数上限，超限改弹手动面板）
+          requestSwitch(decision.reason, 'auto');
           break;
         }
       }
@@ -553,6 +590,10 @@ export function PlayerShell({
     updateSkipPrompt(null);
     setUndoSkip(null);
     recoveryRef.current = new PlaybackRecovery();
+    clearStallTimers();
+    setStallPrompt('');
+    stallSnoozeUntilRef.current = 0;
+    armFirstFrameTimer();
     // 换集时清掉上一集的预取窗口，避免带宽被旧集占用
     getVideoPrefetcher().stop();
     setError('');
@@ -636,6 +677,20 @@ export function PlayerShell({
           },
         },
         {
+          // +85秒跳过片头：一键快进常见片头长度，不超过时长末尾
+          name: 'skip-intro',
+          index: 0,
+          position: 'right',
+          html: '<span style="font-size:12px;font-weight:600;padding:0 2px;">+85秒</span>',
+          tooltip: '跳过片头（快进85秒）',
+          click: () => {
+            const art = artRef.current;
+            if (!art) return;
+            const target = skipIntroTarget(art.currentTime, art.duration);
+            if (skipTo(target)) showHint('已跳过片头（+85秒）');
+          },
+        },
+        {
           // 4K增强：本地锐化+色彩（非真 4K，源最高 1080P），每个视频可随时开关，
           // 偏好存设置。开启态高亮由下方 useEffect 同步样式。
           name: 'video-enhance',
@@ -657,6 +712,7 @@ export function PlayerShell({
       },
     });
     artRef.current = art;
+    armFirstFrameTimer();
 
     // 音量放大：起播后（src 已就绪）才挂 Web Audio 增益图，避免空 src / CORS 误判。
     // 默认关闭（设置项 volumeBoost）：不接入时完全不碰音频链路。
@@ -761,6 +817,9 @@ export function PlayerShell({
 
     art.on('video:playing', () => {
       playbackStartedRef.current = true;
+      if (firstFrameTimerRef.current) clearTimeout(firstFrameTimerRef.current);
+      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+      setStallPrompt('');
       setShowPoster(false);
       // 仅在媒体真正恢复（有分片进入 buffer）后清错误遮罩：
       // 否则「视频轨挂了、音频轨先播出来」时会清掉遮罩，留下黑屏假死态
@@ -864,6 +923,15 @@ export function PlayerShell({
     art.on('video:waiting', () => {
       // 卡顿：预取临时让出带宽给播放
       getVideoPrefetcher().setThrottled(true);
+      // 持续 buffering 超阈值给出明显提示 + 一键换源（暂停/未起播不算卡顿）
+      if (playbackStartedRef.current && !art.video?.paused && Date.now() > stallSnoozeUntilRef.current) {
+        if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+        stallTimerRef.current = setTimeout(() => {
+          if (!art.video?.paused && !endedRef.current) {
+            setStallPrompt('播放卡顿，当前源可能不稳定');
+          }
+        }, STALL_PROMPT_MS);
+      }
     });
     art.on('video:playing', () => {
       getVideoPrefetcher().setThrottled(false);
@@ -1049,6 +1117,7 @@ export function PlayerShell({
       volumeBoostRef.current = null;
       videoEnhanceRef.current?.dispose();
       videoEnhanceRef.current = null;
+      clearStallTimers();
       if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       el?.removeEventListener('touchstart', onTouchStart);
@@ -1223,12 +1292,49 @@ export function PlayerShell({
               : '跳过中段'}
         </button>
       )}
-      {error && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/80">
-          <p className="text-danger text-sm">{error}</p>
-          <button className="btn-ghost text-xs" onClick={() => location.reload()}>
-            重新加载
+      {!error && stallPrompt && (
+        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/85 px-4 py-2.5 text-sm text-white shadow-lg max-w-[92%]">
+          <span>{stallPrompt}</span>
+          <button
+            type="button"
+            className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-white hover:brightness-110"
+            onClick={() => requestSwitch(stallPrompt, 'auto')}
+          >
+            一键换源
           </button>
+          <button
+            type="button"
+            className="rounded-full bg-white/20 px-3 py-1 text-xs font-medium hover:bg-white/30"
+            onClick={() => requestSwitch(stallPrompt, 'manual')}
+          >
+            手动选源
+          </button>
+          <button
+            type="button"
+            className="rounded-full bg-white/10 px-3 py-1 text-xs hover:bg-white/20"
+            onClick={() => {
+              setStallPrompt('');
+              stallSnoozeUntilRef.current = Date.now() + 30_000;
+            }}
+          >
+            继续等待
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-4 text-center">
+          <p className="text-danger text-sm">{error}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button className="btn-primary btn-sm" onClick={() => requestSwitch(error, 'auto')}>
+              一键换源
+            </button>
+            <button className="btn-ghost btn-sm" onClick={() => requestSwitch(error, 'manual')}>
+              手动选源
+            </button>
+            <button className="btn-ghost btn-sm" onClick={() => location.reload()}>
+              重新加载
+            </button>
+          </div>
         </div>
       )}
       {(hint || undoSkip) && (
