@@ -338,6 +338,8 @@ function WatchContent() {
                   skipMark={skipMark}
                   autoSkipSegments={store.autoSkipSegments}
                   volumeBoost={store.volumeBoost}
+                  videoEnhance={store.videoEnhance}
+                  onToggleVideoEnhance={(v) => store.updateSettings({ videoEnhance: v })}
                   miniProgressBar={store.miniProgressBar}
                   pendingStart={pendingStart}
                   onPendingStart={setPendingStart}

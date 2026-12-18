@@ -599,6 +599,12 @@ function PlaybackPanel() {
           onChange={(v) => store.updateSettings({ volumeBoost: v })}
         />
         <ToggleRow
+          label="4K增强"
+          description="本地锐化+色彩增强，让画面更通透利落，720P 源提升最明显。源最高 1080P，这不是真 4K，画质徽章仍显示真实画质。只在网页内/网页全屏有效，iPhone 原生全屏/画中画走系统播放器不生效；开启时全屏按钮自动改走网页全屏。长片略费电发热，默认关闭，也可在播放器控制栏随时开关"
+          checked={store.videoEnhance}
+          onChange={(v) => store.updateSettings({ videoEnhance: v })}
+        />
+        <ToggleRow
           label="底部细进度条"
           description="控制栏收起后，在画面底边常驻一条 3px 进度线，不开控件也能瞄一眼进度。关闭后鼠标移开即完全隐藏（全屏观影不留任何控件），需要看进度时把鼠标移回画面即可"
           checked={store.miniProgressBar}

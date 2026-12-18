@@ -37,6 +37,12 @@ export interface AppSettings {
    */
   volumeBoost: boolean;
   /**
+   * 4K增强（本地 WebGL 锐化+色彩，非真 4K）：默认关闭。
+   * 源最高 1080P，增强只让画面更通透利落；仅网页内/网页全屏有效，
+   * iPhone 原生全屏/PiP 走系统播放器不生效。见 lib/video-enhance.ts。
+   */
+  videoEnhance: boolean;
+  /**
    * 底部细进度条：默认开启（保持既有观感，不替用户改行为）。
    * 开启时控制栏收起后画面底边常驻一条 3px 进度线；关闭后收起即完全隐藏。
    * 类名判定与同步见 lib/mini-progress-bar.ts。
@@ -358,6 +364,8 @@ export const useAppStore = create<AppState>()(
       autoplayNext: true,
       // 音量放大默认关闭：开启后对所有音量档位整体抬高约 1.8 倍，交给用户显式选择
       volumeBoost: false,
+      // 4K增强默认关闭：多一层 GPU 渲染与发热，交给用户显式选择
+      videoEnhance: false,
       // 细进度条默认开启：这是多年既有行为，新增的只是「可以关掉」的入口
       miniProgressBar: true,
       skipMarks: {},
@@ -968,6 +976,7 @@ export const useAppStore = create<AppState>()(
         doubanCategories: s.doubanCategories,
         autoplayNext: s.autoplayNext,
         volumeBoost: s.volumeBoost,
+        videoEnhance: s.videoEnhance,
         miniProgressBar: s.miniProgressBar,
         skipMarks: s.skipMarks,
         autoSkipSegments: s.autoSkipSegments,

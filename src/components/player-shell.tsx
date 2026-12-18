@@ -11,6 +11,7 @@ import {
   getNextEpisodePrefetcher,
 } from '@/lib/video-prefetcher';
 import { attachVolumeBoost, type VolumeBoostHandle } from '@/lib/volume-boost';
+import { attachVideoEnhance, type VideoEnhanceHandle } from '@/lib/video-enhance';
 import { CONTROL_SHOW_CLASS, syncMiniProgressBar } from '@/lib/mini-progress-bar';
 import { loadCacheSettings } from '@/lib/video-cache';
 import { formatTime } from '@/lib/utils';
@@ -74,6 +75,13 @@ interface PlayerShellProps {
    */
   volumeBoost: boolean;
   /**
+   * 4K增强（本地 WebGL 锐化+色彩，非真 4K）：默认 false。
+   * 控制栏按钮与设置页共用同一开关（store 持久化记住偏好）。
+   */
+  videoEnhance: boolean;
+  /** 控制栏「4K增强」按钮切换时回调父级写回设置 */
+  onToggleVideoEnhance?: (enabled: boolean) => void;
+  /**
    * 底部细进度条（默认 true）：控制栏收起后是否在画面底边常驻一条 3px 进度线。
    * 关闭后收起即完全隐藏。类名同步见 lib/mini-progress-bar.ts。
    */
@@ -120,6 +128,8 @@ export function PlayerShell({
   skipMark,
   autoSkipSegments,
   volumeBoost,
+  videoEnhance,
+  onToggleVideoEnhance,
   miniProgressBar = true,
   pendingStart,
   onPendingStart,
@@ -144,6 +154,7 @@ export function PlayerShell({
   const artRef = useRef<any>(null);
   const hlsRef = useRef<Hls | null>(null);
   const volumeBoostRef = useRef<VolumeBoostHandle | null>(null);
+  const videoEnhanceRef = useRef<VideoEnhanceHandle | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
   // 起播前的品牌占位图（沿用旧版 nomedia 素材），实际开始播放后隐藏
@@ -152,14 +163,14 @@ export function PlayerShell({
 
   // 始终持有最新 props/回调，避免重建播放器
   const propsRef = useRef({
-    url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
+    url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, videoEnhance, onToggleVideoEnhance, miniProgressBar,
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
     onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode,
   });
   propsRef.current = {
-    url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
+    url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, videoEnhance, onToggleVideoEnhance, miniProgressBar,
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
@@ -205,6 +216,19 @@ export function PlayerShell({
   // 刚跳过的片段：给一个撤销窗口，误标导致跳掉正片时不必手动拖回去
   const [undoSkip, setUndoSkip] = useState<{ from: number; segment: ResolvedSegment } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /**
+   * iPhone Safari 无元素全屏，原生全屏走 video.webkitEnterFullscreen（系统播放器），
+   * canvas 增强不在其中。增强开启时全屏改走网页全屏；桌面/Android 元素全屏
+   * 包含 canvas，不拦截。
+   */
+  const prefersWebFullscreen = (): boolean => {
+    if (!propsRef.current.videoEnhance) return false;
+    const video = artRef.current?.video as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | undefined;
+    return !document.fullscreenEnabled && typeof video?.webkitEnterFullscreen === 'function';
+  };
 
   const showHint = (text: string) => {
     setHint(text);
@@ -611,6 +635,20 @@ export function PlayerShell({
             if (propsRef.current.hasNextEpisode) propsRef.current.onNextEpisode?.();
           },
         },
+        {
+          // 4K增强：本地锐化+色彩（非真 4K，源最高 1080P），每个视频可随时开关，
+          // 偏好存设置。开启态高亮由下方 useEffect 同步样式。
+          name: 'video-enhance',
+          index: 1,
+          position: 'right',
+          html: '<span style="font-size:12px;font-weight:600;letter-spacing:0.02em;padding:0 2px;">4K增强</span>',
+          tooltip: '4K增强（本地锐化，非真4K）',
+          click: () => {
+            const next = !propsRef.current.videoEnhance;
+            propsRef.current.onToggleVideoEnhance?.(next);
+            showHint(next ? '4K增强已开启（网页全屏有效）' : '4K增强已关闭');
+          },
+        },
       ],
       customType: {
         m3u8: (video: HTMLVideoElement, mediaUrl: string) => {
@@ -864,7 +902,12 @@ export function PlayerShell({
           current.toggle(); showHint('播放/暂停'); e.preventDefault();
           break;
         case 'f': case 'F':
-          current.fullscreen = !current.fullscreen; e.preventDefault();
+          if (prefersWebFullscreen()) {
+            current.fullscreenWeb = !current.fullscreenWeb;
+          } else {
+            current.fullscreen = !current.fullscreen;
+          }
+          e.preventDefault();
           break;
         // 标记类快捷键一律要求 Shift：这几键会直接写盘并影响整部剧，
         // 单键太容易误触（误记片头 = 之后每集都被跳过一大段）
@@ -973,6 +1016,16 @@ export function PlayerShell({
     el?.addEventListener('touchcancel', onTouchEnd);
     el?.addEventListener('touchmove', onTouchMove, { passive: false });
     el?.addEventListener('contextmenu', onContextMenu);
+    // 增强开启 + iPhone：原生全屏按钮改走网页全屏（系统播放器里没有增强画面）。
+    // capture 阶段拦截，ArtPlayer 自己的 click 处理器就不会再触发。
+    const onFullscreenCapture = (e: Event) => {
+      if (!prefersWebFullscreen()) return;
+      if (!(e.target as HTMLElement).closest?.('.art-control-fullscreen')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      art.fullscreenWeb = !art.fullscreenWeb;
+    };
+    el?.addEventListener('click', onFullscreenCapture, true);
 
     // 卸载与页面隐藏时保存进度
     const saveOnHide = () => {
@@ -994,6 +1047,8 @@ export function PlayerShell({
       document.removeEventListener('visibilitychange', saveOnHide);
       volumeBoostRef.current?.dispose();
       volumeBoostRef.current = null;
+      videoEnhanceRef.current?.dispose();
+      videoEnhanceRef.current = null;
       if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       el?.removeEventListener('touchstart', onTouchStart);
@@ -1001,6 +1056,7 @@ export function PlayerShell({
       el?.removeEventListener('touchcancel', onTouchEnd);
       el?.removeEventListener('touchmove', onTouchMove);
       el?.removeEventListener('contextmenu', onContextMenu);
+      el?.removeEventListener('click', onFullscreenCapture, true);
       art.video?.removeEventListener('resize', reportVideoHeight);
       el?.removeEventListener('mousemove', showControlsOnPointerMove);
       el?.removeEventListener('mouseleave', hideControlsOnMouseLeave);
@@ -1033,6 +1089,29 @@ export function PlayerShell({
       volumeBoostRef.current?.setBoost(false);
     }
   }, [volumeBoost]);
+
+  // —— 4K增强开关：控制栏按钮/设置页改动即时生效；失败回退并拨回开关 ——
+  useEffect(() => {
+    const art = artRef.current;
+    const video = art?.video as HTMLVideoElement | undefined;
+    if (!art || !video) return;
+    if (videoEnhance && !videoEnhanceRef.current) {
+      videoEnhanceRef.current = attachVideoEnhance(video, () => {
+        showHint('4K增强不可用，已回退原画质');
+        propsRef.current.onToggleVideoEnhance?.(false);
+      });
+      if (!videoEnhanceRef.current) {
+        showHint('4K增强不可用，已回退原画质');
+        propsRef.current.onToggleVideoEnhance?.(false);
+      }
+    }
+    videoEnhanceRef.current?.setEnabled(videoEnhance);
+    art.controls?.update({
+      name: 'video-enhance',
+      style: { color: videoEnhance ? '#38bdf8' : '', opacity: videoEnhance ? '1' : '0.75' },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoEnhance]);
 
   // —— 底部细进度条开关：播放中改设置即时生效，不用重开视频 ——
   // 按「当前可见状态 + 设置」收敛，而不是无条件挂类：控制栏可见时挂着类名虽然不会让
