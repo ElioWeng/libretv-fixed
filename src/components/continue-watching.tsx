@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -32,18 +32,18 @@ export function ContinueWatching() {
   if (items.length === 0) return null;
 
   return (
-    <section aria-label="继续观看" className="mb-8 animate-glass-in">
+    <section aria-label="继续观看" className="mb-8 animate-glass-in glass-in-d3">
       <h2 className="text-base font-semibold text-content mb-3">继续观看</h2>
       <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 scrollbar-none snap-x">
-        {items.map((item) => (
-          <ContinueCard key={item.entry.id} item={item} />
+        {items.map((item, i) => (
+          <ContinueCard key={item.entry.id} item={item} index={i} />
         ))}
       </div>
     </section>
   );
 }
 
-function ContinueCard({ item }: { item: ContinueWatchingItem }) {
+function ContinueCard({ item, index }: { item: ContinueWatchingItem; index: number }) {
   const imageProxyMode = useAppStore((s) => s.imageProxyMode);
   const customImageProxy = useAppStore((s) => s.customImageProxy);
   const customAPIs = useAppStore((s) => s.customAPIs);
@@ -87,7 +87,10 @@ function ContinueCard({ item }: { item: ContinueWatchingItem }) {
   };
 
   return (
-    <div className="relative shrink-0 w-40 sm:w-44 snap-start">
+    <div
+      className="relative shrink-0 w-40 sm:w-44 snap-start animate-glass-in"
+      style={{ '--glass-in-delay': `${320 + Math.min(index, 8) * 70}ms` } as CSSProperties}
+    >
       <Link
         href={href}
         onClick={() => {

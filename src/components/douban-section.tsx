@@ -94,7 +94,7 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
   };
 
   return (
-    <section aria-label="影视推荐">
+    <section aria-label="影视推荐" className="animate-glass-in glass-in-d4">
       {!custom && (
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
@@ -153,8 +153,8 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
         <p className="text-center text-sm text-faint py-8">该分类暂无推荐内容</p>
       ) : (
         <div data-recommendation-grid className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
-          {items.map((item) => (
-            <DoubanCard key={item.id} item={item} onClick={() => onPick(item.title)} />
+          {items.map((item, i) => (
+            <DoubanCard key={item.id} item={item} index={i} onClick={() => onPick(item.title)} />
           ))}
         </div>
       )}
@@ -213,8 +213,8 @@ function BangumiView({ onPick }: { onPick: (title: string) => void }) {
         <GridSkeleton />
       ) : (
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
-          {items.map((item) => (
-            <DoubanCard key={item.id} item={item} onClick={() => onPick(item.title)} />
+          {items.map((item, i) => (
+            <DoubanCard key={item.id} item={item} index={i} onClick={() => onPick(item.title)} />
           ))}
         </div>
       )}
@@ -258,8 +258,8 @@ function HotListView({ onPick }: { onPick: (title: string) => void }) {
         <GridSkeleton />
       ) : (
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
-          {items.map((item) => (
-            <DoubanCard key={item.id} item={item} onClick={() => onPick(item.title)} />
+          {items.map((item, i) => (
+            <DoubanCard key={item.id} item={item} index={i} onClick={() => onPick(item.title)} />
           ))}
         </div>
       )}
