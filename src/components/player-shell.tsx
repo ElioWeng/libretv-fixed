@@ -18,6 +18,19 @@ import { loadCacheSettings } from '@/lib/video-cache';
 import { formatTime } from '@/lib/utils';
 import { prefersTouchPointer } from '@/lib/touch-pointer';
 import {
+  classifySwipe,
+  doubleTapSeekTarget,
+  isDoubleTap,
+  isEdgeStart,
+  LONG_PRESS_MS,
+  LONG_PRESS_RATE,
+  movedBeyondCancel,
+  swipeDeltaSeconds,
+  swipeTarget,
+  tapZone,
+  type SwipeDirection,
+} from '@/lib/player-gestures';
+import {
   findActiveSegment,
   findCrossedEnding,
   resolveSegments,
@@ -161,6 +174,8 @@ export function PlayerShell({
   const videoEnhanceRef = useRef<VideoEnhanceHandle | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
+  // 手势进行中的持续提示（长按倍速/横滑预览）：松手即清，不走 hint 的定时淡出
+  const [gesturePreview, setGesturePreview] = useState('');
   // 卡顿/首帧超时提示条：给一键换源入口，而不是只转圈
   const [stallPrompt, setStallPrompt] = useState('');
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -651,6 +666,10 @@ export function PlayerShell({
       playsInline: true,
       airplay: true,
       hotkey: false,
+      // 关掉库自带手势（横滑实时 seek、双击任意处暂停）：移动端手势统一走
+      // 下方自研层（双击分区/长按2倍速/横滑松手跳转/边缘安全区），避免双份冲突
+      gesture: false,
+      fastForward: false,
       theme: '#2563eb',
       lang: navigator.language.toLowerCase().startsWith('zh') ? 'zh-cn' : 'en',
       moreVideoAttr: { crossOrigin: 'anonymous', playsInline: true },
@@ -1020,12 +1039,6 @@ export function PlayerShell({
     };
     document.addEventListener('keydown', shortcuts);
 
-    // —— 移动端长按 3 倍速 ——
-    let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-    let isLongPress = false;
-    let originalRate = 1.0;
-    const el = containerRef.current;
-
     // 全屏时播放器覆盖整个视口，无法依赖 mouseleave 判断“移出播放器”。
     // 改为按鼠标活动计时：停止移动后快速收起控制栏，移动时立即显示。
     let controlHideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1045,43 +1058,153 @@ export function PlayerShell({
     // 序列是 mousemove → click，若 mousemove 先把 show 置 true，紧跟的 ArtPlayer
     // click toggle 会把它翻回 false——控制栏「闪一下即隐」，正是 issue #937 的病灶
     if (!touchPointer) {
-      el?.addEventListener('mousemove', showControlsOnPointerMove);
-      el?.addEventListener('mouseleave', hideControlsOnMouseLeave);
+      containerRef.current?.addEventListener('mousemove', showControlsOnPointerMove);
+      containerRef.current?.addEventListener('mouseleave', hideControlsOnMouseLeave);
       showControlsOnPointerMove();
     }
 
-    const onTouchStart = (e: TouchEvent) => {
-      if (art.video?.paused) return;
-      // 已有触控在处理时忽略新手指：否则第二指会把 originalRate 捕获成 3.0，
-      // 松手后倍速永久卡在 3x；旧定时器句柄也会被覆盖成无法清除的幽灵触发
-      if (isLongPress || longPressTimer) return;
-      // 控制栏 / 设置面板上的长按不触发倍速（按住进度条拖动、长按倍速菜单项会误触）
-      if ((e.target as HTMLElement).closest?.('.art-controls, .art-settings')) return;
-      originalRate = art.video.playbackRate;
-      longPressTimer = setTimeout(() => {
-        if (art.video?.paused) return;
-        art.video.playbackRate = 3.0;
-        isLongPress = true;
-        showHint('3 倍速');
-      }, 500);
-    };
-    const onTouchEnd = () => {
+    // —— 移动端手势：双击分区 / 长按 2 倍速 / 横滑快进快退 ——
+    // 判定逻辑在 lib/player-gestures（有单测）；这里只做事件状态机。
+    // 单击显隐控制栏延迟 DOUBLE_TAP_MS 判定：等确认不是双击再 toggle，
+    // 避免双击时控制栏先闪一下。触摸产生的合成 click 统一吞掉（capture 阶段），
+    // 桌面鼠标 click 不受影响（无 touch 标记不吞）。
+    const el = containerRef.current;
+    let gesture: {
+      startX: number; startY: number; rect: DOMRect; edge: boolean;
+      startTime: number; direction: SwipeDirection; swiping: boolean;
+      longPressed: boolean; originalRate: number;
+    } | null = null;
+    let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastTap: { time: number; x: number; y: number } | null = null;
+    let controlsToggleTimer: ReturnType<typeof setTimeout> | null = null;
+    let swallowClickUntil = 0;
+
+    const clearLongPressTimer = () => {
       if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
-      if (isLongPress) {
-        art.video.playbackRate = originalRate;
-        isLongPress = false;
-        showHint(`${originalRate} 倍速`);
+    };
+    const endLongPress = () => {
+      if (!gesture?.longPressed) return;
+      art.video.playbackRate = gesture.originalRate;
+      gesture.longPressed = false;
+      setGesturePreview('');
+      showHint(`${gesture.originalRate} 倍速`);
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || gesture) return;
+      // 控制栏/进度条/设置/中央播放键上的触摸让给控件本身，不进手势层
+      if ((e.target as HTMLElement).closest?.('.art-bottom, .art-settings, .art-state, .art-contextmenus')) return;
+      const rect = el?.getBoundingClientRect();
+      if (!rect) return;
+      const t = e.touches[0];
+      gesture = {
+        startX: t.clientX, startY: t.clientY, rect,
+        edge: isEdgeStart(t.clientX - rect.left, rect.width),
+        startTime: art.currentTime, direction: 'pending',
+        swiping: false, longPressed: false, originalRate: art.video.playbackRate,
+      };
+      // 长按 2 倍速：仅播放中；移动超阈值在 touchmove 里取消
+      if (!art.video?.paused) {
+        clearLongPressTimer();
+        longPressTimer = setTimeout(() => {
+          if (!gesture || gesture.swiping || art.video?.paused) return;
+          gesture.longPressed = true;
+          art.video.playbackRate = LONG_PRESS_RATE;
+          setGesturePreview(`${LONG_PRESS_RATE.toFixed(1)}x 快进中`);
+        }, LONG_PRESS_MS);
       }
     };
     const onTouchMove = (e: TouchEvent) => {
-      if (isLongPress) e.preventDefault();
+      if (!gesture || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - gesture.startX;
+      const dy = t.clientY - gesture.startY;
+      if (gesture.longPressed) { e.preventDefault(); return; }
+      if (movedBeyondCancel(dx, dy)) clearLongPressTimer();
+      if (gesture.direction === 'pending') {
+        gesture.direction = classifySwipe(dx, dy);
+        // 边缘起手不拦截横滑（系统侧滑返回）；竖滑放行页面滚动
+        if (gesture.direction === 'horizontal' && !gesture.edge && art.duration > 0) {
+          gesture.swiping = true;
+        }
+      }
+      if (gesture.swiping) {
+        e.preventDefault();
+        const delta = swipeDeltaSeconds(dx, gesture.rect.width);
+        const target = swipeTarget(gesture.startTime, dx, gesture.rect.width, art.duration);
+        const sign = delta >= 0 ? '+' : '-';
+        setGesturePreview(
+          `${sign}${formatTime(Math.abs(delta))} → ${formatTime(target)} / ${formatTime(art.duration)}`,
+        );
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      clearLongPressTimer();
+      if (!gesture) return;
+      const g = gesture;
+      gesture = null;
+      // 长按/横滑/双击/单击都吞掉随后的合成 click，防 ArtPlayer 再 toggle 一次
+      swallowClickUntil = Date.now() + 600;
+      if (g.longPressed) {
+        art.video.playbackRate = g.originalRate;
+        setGesturePreview('');
+        showHint(`${g.originalRate} 倍速`);
+        lastTap = null;
+        return;
+      }
+      if (g.swiping) {
+        const t = e.changedTouches[0];
+        const dx = (t?.clientX ?? g.startX) - g.startX;
+        const target = swipeTarget(g.startTime, dx, g.rect.width, art.duration);
+        setGesturePreview('');
+        if (skipTo(target)) showHint(`${formatTime(target)} / ${formatTime(art.duration)}`);
+        lastTap = null;
+        return;
+      }
+      if (g.direction !== 'pending') { lastTap = null; return; }
+      // 点按：双击分区动作，或延迟单击 toggle 控制栏
+      const now = Date.now();
+      const tap = { time: now, x: g.startX, y: g.startY };
+      if (isDoubleTap(lastTap, tap)) {
+        lastTap = null;
+        if (controlsToggleTimer) { clearTimeout(controlsToggleTimer); controlsToggleTimer = null; }
+        const zone = tapZone(g.startX - g.rect.left, g.rect.width);
+        if (zone === 'center') {
+          if (art.video?.paused) { art.play(); showHint('播放'); }
+          else { art.pause(); showHint('已暂停'); }
+        } else {
+          const target = doubleTapSeekTarget(art.currentTime, zone, art.duration);
+          if (skipTo(target)) showHint(zone === 'right' ? '快进 10 秒' : '快退 10 秒');
+        }
+        return;
+      }
+      lastTap = tap;
+      if (controlsToggleTimer) clearTimeout(controlsToggleTimer);
+      controlsToggleTimer = setTimeout(() => {
+        controlsToggleTimer = null;
+        art.controls.show = !art.controls.show;
+      }, 300);
+    };
+    const onTouchCancel = () => {
+      clearLongPressTimer();
+      endLongPress();
+      gesture = null;
+      setGesturePreview('');
+      lastTap = null;
+    };
+    // 吞触摸合成 click：capture 阶段在容器拦截，ArtPlayer 的 video click 不再触发；
+    // 控件区 click 不吞（手势层本就没接管），桌面鼠标 click 无标记不吞
+    const onClickCapture = (e: Event) => {
+      if (Date.now() > swallowClickUntil) return;
+      if ((e.target as HTMLElement).closest?.('.art-bottom, .art-settings, .art-state, .art-contextmenus')) return;
+      e.preventDefault();
+      e.stopPropagation();
     };
     // ArtPlayer 的 contextmenu 组件只在桌面端初始化（移动端构造函数里跳过 init），
     // 长按倍速因而会连带呼出系统原生菜单/气泡。播放器表面没有可用的原生菜单，统一抑制
     const onContextMenu = (e: Event) => e.preventDefault();
     el?.addEventListener('touchstart', onTouchStart, { passive: false });
     el?.addEventListener('touchend', onTouchEnd);
-    el?.addEventListener('touchcancel', onTouchEnd);
+    el?.addEventListener('touchcancel', onTouchCancel);
     el?.addEventListener('touchmove', onTouchMove, { passive: false });
     el?.addEventListener('contextmenu', onContextMenu);
     // 增强开启 + iPhone：原生全屏按钮改走网页全屏（系统播放器里没有增强画面）。
@@ -1094,6 +1217,7 @@ export function PlayerShell({
       art.fullscreenWeb = !art.fullscreenWeb;
     };
     el?.addEventListener('click', onFullscreenCapture, true);
+    el?.addEventListener('click', onClickCapture, true);
 
     // 卸载与页面隐藏时保存进度
     const saveOnHide = () => {
@@ -1122,10 +1246,13 @@ export function PlayerShell({
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       el?.removeEventListener('touchstart', onTouchStart);
       el?.removeEventListener('touchend', onTouchEnd);
-      el?.removeEventListener('touchcancel', onTouchEnd);
+      el?.removeEventListener('touchcancel', onTouchCancel);
       el?.removeEventListener('touchmove', onTouchMove);
       el?.removeEventListener('contextmenu', onContextMenu);
       el?.removeEventListener('click', onFullscreenCapture, true);
+      el?.removeEventListener('click', onClickCapture, true);
+      clearLongPressTimer();
+      if (controlsToggleTimer) clearTimeout(controlsToggleTimer);
       art.video?.removeEventListener('resize', reportVideoHeight);
       el?.removeEventListener('mousemove', showControlsOnPointerMove);
       el?.removeEventListener('mouseleave', hideControlsOnMouseLeave);
@@ -1255,7 +1382,7 @@ export function PlayerShell({
 
   return (
     <div className="relative w-full h-full">
-      <div ref={containerRef} className="w-full h-full" style={{ WebkitTouchCallout: 'none' }} />
+      <div ref={containerRef} className="w-full h-full" style={{ WebkitTouchCallout: 'none', touchAction: 'pan-y' }} />
       {showPoster && !error && (
         <div
           className="absolute inset-0 bg-black pointer-events-none"
@@ -1335,6 +1462,11 @@ export function PlayerShell({
               重新加载
             </button>
           </div>
+        </div>
+      )}
+      {gesturePreview && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none rounded-full bg-black/70 px-4 py-2 text-base font-medium text-white tabular-nums">
+          {gesturePreview}
         </div>
       )}
       {(hint || undoSkip) && (
