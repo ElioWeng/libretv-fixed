@@ -12,6 +12,7 @@ const HEARTBEAT_INTERVAL_MS = 60_000;
  * 页面不可见时暂停（切回前台立即补发）；普通失败静默，绝不打扰用户。
  * 特殊状态：
  * - 403 blocked：设备已被仪表盘移除，清会话并回到登录页提示；
+ * - 403 limitReached：同时在线已满 5 台，清会话并回到登录页提示；
  * - rebind：旧格式 cookie 未绑设备，调 /api/auth/refresh 补绑（不用重新登录）。
  */
 export function Heartbeat() {
@@ -35,11 +36,20 @@ export function Heartbeat() {
           keepalive: true,
         });
         if (res.status === 403) {
-          const data = (await res.json().catch(() => null)) as { blocked?: boolean } | null;
-          if (data?.blocked && !stopped) {
+          const data = (await res.json().catch(() => null)) as {
+            blocked?: boolean;
+            limitReached?: boolean;
+            error?: string;
+          } | null;
+          if ((data?.blocked || data?.limitReached) && !stopped) {
             stopped = true;
             await logout();
-            toast('该设备已被管理员移除', 'error');
+            toast(
+              data.limitReached
+                ? data.error || '在线设备已达上限（5台），请等其他设备离线后再试'
+                : '该设备已被管理员移除',
+              'error'
+            );
             openLogin();
           }
           return;

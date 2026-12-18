@@ -11,6 +11,8 @@
 import { normalizeDeviceLabel, type DeviceInfo } from './device-label';
 
 export const ONLINE_WINDOW_MS = 5 * 60_000;
+/** 同时在线设备上限：窗口内活跃设备达到此数后，新设备登录/心跳被拒绝 */
+export const MAX_ONLINE_DEVICES = 5;
 const ONLINE_KEY = 'online:devices';
 /** 设备标签 Hash：deviceId -> JSON {label, platform, lastSeen}（不存 IP/UA 原文） */
 const DEVICE_INFO_KEY = 'online:device-info';
@@ -78,6 +80,59 @@ export async function recordHeartbeat(
   }
   const results = await redisPipeline(commands);
   return results !== null;
+}
+
+/**
+ * 抢占/续期在线名额（登录与心跳共用），Lua 脚本原子执行防并发超限：
+ * - 已在窗口内的设备：续期心跳，永远放行（不受上限影响）；
+ * - 新设备：窗口内活跃数 < MAX_ONLINE_DEVICES 才加入并放行，满员返回 'full'；
+ * - 设备离线超窗口自动被清理释放名额；被封禁设备不在集合内、不占名额。
+ * Redis 未配置/不可用返回 'unavailable'，调用方应 fail-open 放行，
+ * 统计服务故障不能把所有人锁门外。
+ */
+const CLAIM_SLOT_SCRIPT = `
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[2])
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if score and tonumber(score) > tonumber(ARGV[2]) then
+  redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
+  return 1
+end
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[4]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
+return 1
+`;
+
+export type ClaimSlotResult = 'ok' | 'full' | 'unavailable';
+
+export async function claimOnlineSlot(
+  deviceId: string,
+  now = Date.now(),
+  info?: DeviceInfo
+): Promise<ClaimSlotResult> {
+  const results = await redisPipeline([
+    [
+      'EVAL',
+      CLAIM_SLOT_SCRIPT,
+      1,
+      ONLINE_KEY,
+      deviceId,
+      now - ONLINE_WINDOW_MS,
+      now,
+      MAX_ONLINE_DEVICES,
+    ],
+  ]);
+  if (!results) return 'unavailable';
+  if (Number(results[0]) !== 1) return 'full';
+  if (info) {
+    // 标签写入失败不影响名额（仪表盘显示「未知设备」兜底）
+    await redisPipeline([
+      ['HSET', DEVICE_INFO_KEY, deviceId, JSON.stringify({ ...info, lastSeen: now })],
+      ['EXPIRE', DEVICE_INFO_KEY, DEVICE_INFO_TTL_SEC],
+    ]);
+  }
+  return 'ok';
 }
 
 /** 最近窗口内活跃设备数；Redis 不可用返回 null（与「0 人在线」区分） */

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SESSION_COOKIE, checkRateLimit, sessionInfoFromCookieHeader, signSession, checkPassword, clearRateLimit, getPasswordConfigError, isValidDeviceId } from '@/lib/auth';
-import { isDeviceBanned } from '@/lib/online';
+import { claimOnlineSlot, isDeviceBanned, MAX_ONLINE_DEVICES } from '@/lib/online';
+import { parseUserAgent } from '@/lib/device-label';
 
 export const runtime = 'nodejs';
 
@@ -96,6 +97,27 @@ export async function POST(req: NextRequest) {
       { success: false, blocked: true, error: '该设备已被移除，无法登录' },
       { status: 403 }
     );
+  }
+
+  // 同时在线上限：登录即抢占名额（心跳续期），满员拒绝新设备；
+  // 已在线设备重登只续期不受影响；无 deviceId 的旧客户端与
+  // Redis 故障都 fail-open 放行（心跳侧仍会判定）。
+  if (deviceId) {
+    const claim = await claimOnlineSlot(
+      deviceId,
+      Date.now(),
+      parseUserAgent(req.headers.get('user-agent'))
+    );
+    if (claim === 'full') {
+      return NextResponse.json(
+        {
+          success: false,
+          limitReached: true,
+          error: `在线设备已达上限（${MAX_ONLINE_DEVICES}台），请等其他设备离线后再试`,
+        },
+        { status: 403 }
+      );
+    }
   }
 
   clearRateLimit(ip);

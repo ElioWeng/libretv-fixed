@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { banDevice, getOnlineCount, getOnlineDevices, isDeviceBanned, recordHeartbeat, unbanDevice } from './online';
+import { banDevice, claimOnlineSlot, getOnlineCount, getOnlineDevices, isDeviceBanned, MAX_ONLINE_DEVICES, recordHeartbeat, unbanDevice } from './online';
 
 const KEYS = ['KV_REST_API_URL', 'KV_REST_API_TOKEN', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'];
 const originals = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -136,5 +136,51 @@ describe('online 统计', () => {
     expect(await unbanDevice(id)).toBe(true);
     const unbanCommands = JSON.parse(String((unbanMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
     expect(unbanCommands).toEqual([['ZREM', 'online:banned-devices', id]]);
+  });
+
+  it('在线上限 5 台：Lua 原子抢名额，满员返回 full，Redis 故障 fail-open', async () => {
+    expect(MAX_ONLINE_DEVICES).toBe(5);
+    const now = 1_700_000_000_000;
+    const id = '11111111-1111-4111-8111-111111111111';
+
+    // 未配置 Redis → unavailable（调用方放行）
+    for (const k of KEYS) delete process.env[k];
+    expect(await claimOnlineSlot(id, now)).toBe('unavailable');
+
+    configure();
+    // 抢到名额：EVAL 参数带 deviceId、窗口截止、上限 5；带标签时再写 Hash
+    const calls: unknown[][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const commands = JSON.parse(String(init.body));
+      calls.push(commands);
+      if (commands[0][0] === 'EVAL') return { ok: true, json: async () => [{ result: 1 }] };
+      return { ok: true, json: async () => [{ result: 1 }, { result: 1 }] };
+    }));
+    expect(await claimOnlineSlot(id, now, { label: 'iPhone', platform: 'ios' })).toBe('ok');
+    const evalCmd = calls[0][0] as unknown[];
+    expect(evalCmd[0]).toBe('EVAL');
+    expect(evalCmd[2]).toBe(1); // numkeys
+    expect(evalCmd[3]).toBe('online:devices');
+    expect(evalCmd[4]).toBe(id);
+    expect(evalCmd[5]).toBe(now - 5 * 60_000); // 窗口截止（离线释放）
+    expect(evalCmd[6]).toBe(now);
+    expect(evalCmd[7]).toBe(5); // 上限
+    // 脚本逻辑：已在线续期放行、新设备满员拒绝
+    expect(String(evalCmd[1])).toContain('ZSCORE');
+    expect(String(evalCmd[1])).toContain('ZCARD');
+    expect((calls[1][0] as unknown[])[0]).toBe('HSET');
+
+    // 满员：脚本返回 0 → full，且不写标签
+    const fullCalls: unknown[][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      fullCalls.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => [{ result: 0 }] };
+    }));
+    expect(await claimOnlineSlot(id, now, { label: 'iPhone', platform: 'ios' })).toBe('full');
+    expect(fullCalls).toHaveLength(1);
+
+    // Redis 报错 → unavailable（fail-open，不锁门）
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => [] })));
+    expect(await claimOnlineSlot(id, now)).toBe('unavailable');
   });
 });

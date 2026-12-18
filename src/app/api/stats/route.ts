@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getOnlineDevices, ONLINE_WINDOW_MS } from '@/lib/online';
+import { getOnlineDevices, MAX_ONLINE_DEVICES, ONLINE_WINDOW_MS } from '@/lib/online';
 import { guardStatsRequest } from '@/lib/stats-auth';
 
 export const runtime = 'nodejs';
@@ -23,6 +23,7 @@ export async function GET(req: Request) {
   return NextResponse.json(
     {
       online: result.online,
+      maxOnline: MAX_ONLINE_DEVICES,
       devices: result.devices,
       windowMinutes: ONLINE_WINDOW_MS / 60_000,
       ts: Date.now(),
