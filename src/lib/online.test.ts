@@ -98,7 +98,7 @@ describe('online 统计', () => {
     expect(result).toEqual({
       online: 2,
       devices: [
-        { deviceId: 'id-a', label: 'iPhone · iOS 17.2', platform: 'ios', lastSeen: now - 1000 },
+        { deviceId: 'id-a', label: 'iPhone', platform: 'ios', lastSeen: now - 1000 },
         { deviceId: 'id-b', label: '未知设备', platform: 'unknown', lastSeen: now - 2000 },
       ],
     });

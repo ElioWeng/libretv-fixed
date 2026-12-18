@@ -8,7 +8,7 @@
  * 未配置或 Redis 不可用时所有函数静默降级（返回 null），不影响站点功能。
  */
 
-import type { DeviceInfo } from './device-label';
+import { normalizeDeviceLabel, type DeviceInfo } from './device-label';
 
 export const ONLINE_WINDOW_MS = 5 * 60_000;
 const ONLINE_KEY = 'online:devices';
@@ -140,7 +140,7 @@ export async function getOnlineDevices(
         : 'unknown') as OnlineDevice['platform'];
       return {
         deviceId: id,
-        label: typeof info?.label === 'string' && info.label ? info.label : '未知设备',
+        label: typeof info?.label === 'string' && info.label ? normalizeDeviceLabel(info.label) : '未知设备',
         platform,
         lastSeen: Number.isFinite(score) ? score : (info?.lastSeen ?? now),
       };

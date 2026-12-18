@@ -1,11 +1,13 @@
 /**
  * 从 User-Agent 解析设备标签（只存标签，不存 UA 原文、不存 IP）。
  *
- * - iPhone/iPad：苹果 UA 不含具体型号，只能标「iPhone · iOS x.x」
- * - 安卓：UA 里带机型代号（如 Pixel 8、SM-S9180），尽量映射友好名
+ * - iPhone/iPad：苹果 UA 不含具体型号，只能标「iPhone」
+ * - 安卓：UA 里带机型代号（如 V2536A、SM-S9180），映射成手机名字
  * - 桌面：标「系统 · 浏览器」
- * - 微信内置浏览器：在标签后加「· 微信」
+ * 标签只显示设备名字，不带系统版本。
  */
+
+import { ANDROID_MODEL_NAMES } from './device-models';
 
 export interface DeviceInfo {
   label: string;
@@ -39,7 +41,9 @@ const SAMSUNG_MODELS: Record<string, string> = {
   'SM-X910': 'Galaxy Tab S9 Ultra',
 };
 
-function friendlyModel(model: string): string {
+export function friendlyModel(model: string): string {
+  const exact = ANDROID_MODEL_NAMES[model.toUpperCase()];
+  if (exact) return exact;
   const samsung = model.match(/^SM-[A-Z]\d{3}/i);
   if (samsung) {
     const hit = SAMSUNG_MODELS[samsung[0].toUpperCase()];
@@ -57,16 +61,22 @@ function browserName(ua: string): string {
   return '浏览器';
 }
 
+/** 旧标签（带系统版本/代码）归一成只显示名字，stats 返回时用 */
+export function normalizeDeviceLabel(label: string): string {
+  const name = label
+    .replace(/\s*·\s*(Android|iOS)\s*[\d.]+/gi, '')
+    .replace(/\s*·\s*微信/g, '')
+    .trim();
+  return friendlyModel(name);
+}
+
 export function parseUserAgent(ua: string | null | undefined): DeviceInfo {
   if (!ua) return { label: '未知设备', platform: 'unknown' };
-  const wechat = /MicroMessenger/i.test(ua) ? ' · 微信' : '';
 
   // iPhone / iPad / iPod：UA 不给具体型号
   const iosDevice = ua.match(/\b(iPhone|iPad|iPod)\b/);
   if (iosDevice) {
-    const ver = ua.match(/OS (\d+)[_.](\d+)/);
-    const os = ver ? ` · iOS ${ver[1]}.${ver[2]}` : '';
-    return { label: `${iosDevice[1]}${os}${wechat}`, platform: 'ios' };
+    return { label: iosDevice[1], platform: 'ios' };
   }
 
   // 安卓：机型在 "Android 版本; 机型 Build/" 或 "Android 版本; 机型)" 里
@@ -78,9 +88,7 @@ export function parseUserAgent(ua: string | null | undefined): DeviceInfo {
     let model = modelMatch?.[1]?.trim().replace(/\s+/g, ' ') ?? '';
     // Chrome 冻结 UA 机型为 "K" 或空，视为未知机型
     if (!model || model === 'K' || /^wv$/i.test(model)) model = '';
-    const label = model
-      ? `${friendlyModel(model)} · Android ${android[1]}${wechat}`
-      : `Android 设备 · Android ${android[1]}${wechat}`;
+    const label = model ? friendlyModel(model) : 'Android 设备';
     return { label, platform: 'android' };
   }
 
@@ -91,8 +99,8 @@ export function parseUserAgent(ua: string | null | undefined): DeviceInfo {
   else if (/Linux|X11/.test(ua)) os = 'Linux';
   else if (/CrOS/.test(ua)) os = 'ChromeOS';
   if (os) {
-    return { label: `${os} · ${browserName(ua)}${wechat}`, platform: 'desktop' };
+    return { label: `${os} · ${browserName(ua)}`, platform: 'desktop' };
   }
 
-  return { label: `未知设备${wechat}`, platform: 'unknown' };
+  return { label: '未知设备', platform: 'unknown' };
 }
