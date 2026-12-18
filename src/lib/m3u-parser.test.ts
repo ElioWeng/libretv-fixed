@@ -115,6 +115,24 @@ https://s.example.com/ok.m3u8`;
     expect(a[0].id).toBe(b[0].id);
   });
 
+  it('解析 TXT 列表（#genre# 分组 + 频道名,地址）', () => {
+    const txt = `央视,#genre#
+CCTV-1 综合,https://s.example.com/cctv1.m3u8
+CCTV-5 体育,http://s.example.com/cctv5.m3u8$线路1
+卫视,#genre#
+湖南卫视,https://s.example.com/hunan.m3u8`;
+    const channels = parseM3u(txt);
+    expect(channels).toHaveLength(3);
+    expect(channels[0]).toMatchObject({ name: 'CCTV-1 综合', group: '央视' });
+    expect(channels[1].url).toBe('http://s.example.com/cctv5.m3u8');
+    expect(channels[2]).toMatchObject({ name: '湖南卫视', group: '卫视' });
+  });
+
+  it('剥掉流地址尾部的 $线路名 标注', () => {
+    const m3u = '#EXTINF:-1,CCTV1\nhttp://s.example.com/tv.php?id=cctv1$LR•IPV4『线路156』';
+    expect(parseM3u(m3u)[0].url).toBe('http://s.example.com/tv.php?id=cctv1');
+  });
+
   it('空输入与异常输入不抛错', () => {
     expect(parseM3u('')).toEqual([]);
     expect(parseM3u('随便一段文本\n没有地址')).toEqual([]);

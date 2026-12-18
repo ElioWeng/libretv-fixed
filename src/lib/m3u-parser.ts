@@ -7,6 +7,8 @@ import type { LiveChannel } from './types';
  * - 标准：`#EXTINF:-1 tvg-id="cctv1" tvg-logo="..." group-title="央视",CCTV-1`
  * - 非标准（属性写在标题后）：`#EXTINF:-1,CCTV-1 tvg-id="cctv1"`
  * 另支持 `#EXTGRP:分组名` 补充分组（属性缺失时的常见替代写法）。
+ * 也兼容 TVBox 风格 TXT 列表：`分组名,#genre#` 分组行 + `频道名,流地址` 行。
+ * 流地址尾部的 `$线路名` 标注（TVBox 写法）会被剥掉。
  *
  * 解析为单趟扫描（O(n)），频道按 URL 去重，仅保留 http(s) 流地址
  * （rtp:// udp:// rtsp:// 等浏览器无法播放的协议直接丢弃）。
@@ -24,7 +26,8 @@ function stableId(input: string): string {
 
 /** 相对地址按订阅 URL 解析为绝对地址；仅放行 http(s) */
 export function normalizeStreamUrl(raw: string, baseUrl?: string): string | undefined {
-  const trimmed = raw.trim();
+  // TVBox 风格地址尾部带 `$线路名` 标注，不是 URL 的一部分
+  const trimmed = raw.trim().split('$')[0].trim();
   if (!trimmed) return undefined;
   try {
     const resolved = new URL(trimmed, baseUrl);
@@ -63,6 +66,7 @@ export function parseM3u(content: string, baseUrl?: string): LiveChannel[] {
 
   const seen = new Set<string>();
   let ctx: ExtinfContext | null = null;
+  let txtGroup = '';
 
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -92,6 +96,27 @@ export function parseM3u(content: string, baseUrl?: string): LiveChannel[] {
     }
 
     if (line.startsWith('#')) continue; // 其余指令（#EXTVLCOPT 等）忽略
+
+    // TXT 列表：分组行 `分组名,#genre#`
+    const genreMatch = line.match(/^(.+?),#genre#$/i);
+    if (genreMatch) {
+      txtGroup = genreMatch[1].trim();
+      continue;
+    }
+    // TXT 列表：频道行 `频道名,流地址`
+    const txtMatch = !ctx && line.match(/^([^,]+),(https?:\/\/\S+)$/i);
+    if (txtMatch) {
+      const url = normalizeStreamUrl(txtMatch[2], baseUrl);
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      channels.push({
+        id: stableId(url),
+        name: txtMatch[1].trim() || nameFromUrl(url),
+        url,
+        group: txtGroup || undefined,
+      });
+      continue;
+    }
 
     // 非注释行即流地址
     const url = normalizeStreamUrl(line, baseUrl);
