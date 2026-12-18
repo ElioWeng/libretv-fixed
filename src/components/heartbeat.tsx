@@ -2,34 +2,21 @@
 
 import { useEffect } from 'react';
 import { useAuth } from './auth';
+import { useToast } from './toast';
+import { getDeviceId } from '@/lib/device-id';
 
-const DEVICE_ID_KEY = 'ltv_device_id';
 const HEARTBEAT_INTERVAL_MS = 60_000;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** 匿名设备标识：localStorage 生成一次后复用，不含任何个人信息 */
-function getDeviceId(): string | null {
-  try {
-    const existing = localStorage.getItem(DEVICE_ID_KEY);
-    if (existing && UUID_RE.test(existing)) return existing;
-    const id =
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : null;
-    if (!id) return null;
-    localStorage.setItem(DEVICE_ID_KEY, id);
-    return id;
-  } catch {
-    return null;
-  }
-}
 
 /**
- * 在线设备心跳：已登录时每 60 秒上报一次，供 /api/stats 统计在线设备数。
- * 页面不可见时暂停（切回前台立即补发）；失败静默，绝不打扰用户。
+ * 在线设备心跳：已登录时每 60 秒上报一次，供 /api/stats 统计在线设备。
+ * 页面不可见时暂停（切回前台立即补发）；普通失败静默，绝不打扰用户。
+ * 特殊状态：
+ * - 403 blocked：设备已被仪表盘移除，清会话并回到登录页提示；
+ * - rebind：旧格式 cookie 未绑设备，调 /api/auth/refresh 补绑（不用重新登录）。
  */
 export function Heartbeat() {
-  const { verified } = useAuth();
+  const { verified, logout, openLogin } = useAuth();
+  const { toast } = useToast();
 
   useEffect(() => {
     if (!verified) return;
@@ -37,20 +24,46 @@ export function Heartbeat() {
     if (!deviceId) return;
 
     let stopped = false;
-    const send = () => {
+    let rebound = false;
+    const send = async () => {
       if (stopped || document.visibilityState !== 'visible') return;
-      fetch('/api/heartbeat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceId }),
-        keepalive: true,
-      }).catch(() => {});
+      try {
+        const res = await fetch('/api/heartbeat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceId }),
+          keepalive: true,
+        });
+        if (res.status === 403) {
+          const data = (await res.json().catch(() => null)) as { blocked?: boolean } | null;
+          if (data?.blocked && !stopped) {
+            stopped = true;
+            await logout();
+            toast('该设备已被管理员移除', 'error');
+            openLogin();
+          }
+          return;
+        }
+        if (res.ok && !rebound) {
+          const data = (await res.json().catch(() => null)) as { rebind?: boolean } | null;
+          if (data?.rebind) {
+            rebound = true;
+            await fetch('/api/auth/refresh', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ deviceId }),
+            }).catch(() => {});
+          }
+        }
+      } catch {
+        // 网络失败静默，下个周期重试
+      }
     };
 
-    send();
-    const timer = setInterval(send, HEARTBEAT_INTERVAL_MS);
+    void send();
+    const timer = setInterval(() => void send(), HEARTBEAT_INTERVAL_MS);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') send();
+      if (document.visibilityState === 'visible') void send();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -58,7 +71,7 @@ export function Heartbeat() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [verified]);
+  }, [verified, logout, openLogin, toast]);
 
   return null;
 }

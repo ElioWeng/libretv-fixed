@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { SESSION_COOKIE, checkRateLimit, sessionFromCookieHeader, signSession, checkPassword, clearRateLimit, getPasswordConfigError } from '@/lib/auth';
+import { SESSION_COOKIE, checkRateLimit, sessionInfoFromCookieHeader, signSession, checkPassword, clearRateLimit, getPasswordConfigError, isValidDeviceId } from '@/lib/auth';
+import { isDeviceBanned } from '@/lib/online';
 
 export const runtime = 'nodejs';
 
@@ -76,9 +77,11 @@ export async function POST(req: NextRequest) {
   }
 
   let password = '';
+  let deviceId: string | null = null;
   try {
-    const body = (await req.json()) as { password?: string };
+    const body = (await req.json()) as { password?: string; deviceId?: string };
     password = String(body.password ?? '');
+    deviceId = isValidDeviceId(body.deviceId) ? body.deviceId : null;
   } catch {
     return NextResponse.json({ success: false, error: '请求格式错误' }, { status: 400 });
   }
@@ -87,8 +90,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: '密码错误' }, { status: 401 });
   }
 
+  // 被仪表盘移除的设备即使密码正确也拒绝登录（密码校验后才查，不泄漏封禁状态）
+  if (deviceId && (await isDeviceBanned(deviceId))) {
+    return NextResponse.json(
+      { success: false, blocked: true, error: '该设备已被移除，无法登录' },
+      { status: 403 }
+    );
+  }
+
   clearRateLimit(ip);
-  const { token, expiresAt } = signSession();
+  const { token, expiresAt } = signSession(deviceId);
   const res = NextResponse.json({ success: true });
   res.cookies.set(
     SESSION_COOKIE,
@@ -98,10 +109,13 @@ export async function POST(req: NextRequest) {
   return res;
 }
 
-/** GET：查询当前会话状态 */
+/** GET：查询当前会话状态（设备被移除时 verified=false 且 blocked=true） */
 export async function GET(req: NextRequest) {
-  const verified = sessionFromCookieHeader(req.headers.get('cookie'));
-  return NextResponse.json({ success: true, verified });
+  const session = sessionInfoFromCookieHeader(req.headers.get('cookie'));
+  if (session?.deviceId && (await isDeviceBanned(session.deviceId))) {
+    return NextResponse.json({ success: true, verified: false, blocked: true });
+  }
+  return NextResponse.json({ success: true, verified: session !== null });
 }
 
 /** DELETE：登出（cookie 属性与登录时一致，确保能清干净） */

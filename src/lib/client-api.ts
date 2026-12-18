@@ -1,6 +1,7 @@
 'use client';
 
 import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult } from './types';
+import { getDeviceId } from './device-id';
 
 /**
  * 客户端 API 封装。401 时触发全局事件打开登录框，
@@ -112,7 +113,8 @@ export const api = {
     request<{ success: boolean }>('/api/auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      // 带 deviceId：服务端把设备绑进签名 cookie，并拒绝被移除的设备
+      body: JSON.stringify({ password, deviceId: getDeviceId() }),
     }),
 
   logout: () => request<{ success: boolean }>('/api/auth', { method: 'DELETE' }),

@@ -67,29 +67,52 @@ function hmac(payload: string): string {
   return crypto.createHmac('sha256', getSecret()).update(payload).digest('hex');
 }
 
-/** 生成签名会话 token：`<expiresAtMs>.<hmac>` */
-export function signSession(): { token: string; expiresAt: number } {
+const DEVICE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidDeviceId(value: unknown): value is string {
+  return typeof value === 'string' && DEVICE_ID_RE.test(value);
+}
+
+/**
+ * 生成签名会话 token。
+ * - 带 deviceId：`<expiresAtMs>.<deviceId>.<hmac>`，设备标识进签名，
+ *   仪表盘移除设备时可据此封禁，清 localStorage 换 UUID 也绕不过已签发 cookie。
+ * - 不带 deviceId（旧格式）：`<expiresAtMs>.<hmac>`，兼容已登录设备。
+ */
+export function signSession(deviceId?: string | null): { token: string; expiresAt: number } {
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  const payload = String(expiresAt);
+  const payload = isValidDeviceId(deviceId) ? `${expiresAt}.${deviceId}` : String(expiresAt);
   return { token: `${payload}.${hmac(payload)}`, expiresAt };
 }
 
-/** 校验会话 token 的签名与有效期 */
-export function verifySession(token: string | undefined | null): boolean {
-  if (!token) return false;
+export interface SessionInfo {
+  expiresAt: number;
+  /** 旧格式 cookie 无设备绑定时为 null */
+  deviceId: string | null;
+}
+
+/** 解析并校验会话 token（签名+有效期）；无效返回 null */
+export function parseSession(token: string | undefined | null): SessionInfo | null {
+  if (!token) return null;
   // 密码未配置/为弱密码时一律视为未登录（即使设了 PROXY_SECRET 也不放行旧会话）
-  if (getPasswordConfigError()) return false;
+  if (getPasswordConfigError()) return null;
   const dot = token.lastIndexOf('.');
-  if (dot <= 0) return false;
+  if (dot <= 0) return null;
   const payload = token.slice(0, dot);
   const sig = token.slice(dot + 1);
   const expected = hmac(payload);
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
-  const expiresAt = parseInt(payload, 10);
-  if (!Number.isFinite(expiresAt)) return false;
-  return Date.now() < expiresAt;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const [expiresPart, devicePart] = payload.split('.');
+  const expiresAt = parseInt(expiresPart, 10);
+  if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) return null;
+  return { expiresAt, deviceId: isValidDeviceId(devicePart) ? devicePart : null };
+}
+
+/** 校验会话 token 的签名与有效期 */
+export function verifySession(token: string | undefined | null): boolean {
+  return parseSession(token) !== null;
 }
 
 /** 恒定时间比较密码（比较 sha256 摘要避免长度泄漏） */
@@ -102,19 +125,26 @@ export function checkPassword(input: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-/** 从请求 Cookie 中解析会话 */
-export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
-  if (!cookieHeader) return false;
-  const cookies = cookieHeader.split(';');
-  for (const c of cookies) {
+/** 从请求 Cookie 中解析会话信息；无有效会话返回 null */
+export function sessionInfoFromCookieHeader(cookieHeader: string | null): SessionInfo | null {
+  if (!cookieHeader) return null;
+  for (const c of cookieHeader.split(';')) {
     const eq = c.indexOf('=');
     if (eq === -1) continue;
-    const name = c.slice(0, eq).trim();
-    if (name === SESSION_COOKIE) {
-      return verifySession(decodeURIComponent(c.slice(eq + 1).trim()));
+    if (c.slice(0, eq).trim() === SESSION_COOKIE) {
+      try {
+        return parseSession(decodeURIComponent(c.slice(eq + 1).trim()));
+      } catch {
+        return null;
+      }
     }
   }
-  return false;
+  return null;
+}
+
+/** 从请求 Cookie 中解析会话 */
+export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
+  return sessionInfoFromCookieHeader(cookieHeader) !== null;
 }
 
 // —— 登录速率限制（内存实现，单实例部署足够；多实例可换 Redis） ——

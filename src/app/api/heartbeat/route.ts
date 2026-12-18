@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
-import { recordHeartbeat } from '@/lib/online';
+import { isDeviceBanned, recordHeartbeat } from '@/lib/online';
+import { parseUserAgent } from '@/lib/device-label';
+import { sessionInfoFromCookieHeader } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 
@@ -29,7 +31,7 @@ function throttled(deviceId: string, now: number): boolean {
 
 /** 在线设备心跳：已登录前端每 60 秒上报一次匿名设备 UUID */
 export async function POST(req: Request) {
-  const guard = guardRequest(req);
+  const guard = await guardRequest(req);
   if (guard) return guard;
 
   let deviceId: unknown;
@@ -45,10 +47,26 @@ export async function POST(req: Request) {
     );
   }
 
-  const now = Date.now();
-  // Redis 不可用也返回 200 静默降级，心跳失败绝不打扰用户
-  if (!throttled(deviceId, now)) {
-    await recordHeartbeat(deviceId, now);
+  // 被仪表盘移除的设备：直查 Redis（不走 guard 的 60 秒缓存），立即拒绝。
+  // guard 已校验 cookie 绑定的 deviceId，这里再查上报的 deviceId，
+  // 覆盖旧 cookie 未绑定、或清 localStorage 换 UUID 的情况。
+  if (await isDeviceBanned(deviceId)) {
+    return NextResponse.json(
+      { error: '该设备已被移除', blocked: true },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
-  return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+
+  const now = Date.now();
+  // Redis 不可用也返回 200 静默降级，心跳失败绝不打扰用户。
+  // 设备信息只存 UA 解析后的标签+平台，不存 IP、不存 UA 原文。
+  if (!throttled(deviceId, now)) {
+    await recordHeartbeat(deviceId, now, parseUserAgent(req.headers.get('user-agent')));
+  }
+  // 旧格式 cookie 未绑设备：提示前端调 /api/auth/refresh 补绑（不用重新登录）
+  const session = sessionInfoFromCookieHeader(req.headers.get('cookie'));
+  return NextResponse.json(
+    { ok: true, ...(session && !session.deviceId ? { rebind: true } : {}) },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
 }

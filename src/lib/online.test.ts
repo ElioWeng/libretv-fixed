@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getOnlineCount, recordHeartbeat } from './online';
+import { banDevice, getOnlineCount, getOnlineDevices, isDeviceBanned, recordHeartbeat, unbanDevice } from './online';
 
 const KEYS = ['KV_REST_API_URL', 'KV_REST_API_TOKEN', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'];
 const originals = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -53,5 +53,88 @@ describe('online 统计', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => [] })));
     expect(await getOnlineCount()).toBeNull();
+  });
+
+  it('带设备信息心跳写入 Hash 并设过期', async () => {
+    configure();
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => [{ result: 1 }, { result: 0 }, { result: 1 }, { result: 1 }],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const now = 1_700_000_000_000;
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(await recordHeartbeat(id, now, { label: 'iPhone · iOS 17.2', platform: 'ios' })).toBe(true);
+    const commands = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(commands[2][0]).toBe('HSET');
+    expect(commands[2][1]).toBe('online:device-info');
+    expect(JSON.parse(commands[2][3])).toEqual({ label: 'iPhone · iOS 17.2', platform: 'ios', lastSeen: now });
+    expect(commands[3]).toEqual(['EXPIRE', 'online:device-info', 3600]);
+  });
+
+  it('在线设备列表：返回标签、清理过期 Hash 字段、无标签标未知', async () => {
+    configure();
+    const now = 1_700_000_000_000;
+    const calls: unknown[][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const commands = JSON.parse(String(init.body));
+      calls.push(commands);
+      if (commands[0][0] === 'HDEL') return { ok: true, json: async () => [{ result: 1 }] };
+      return {
+        ok: true,
+        json: async () => [
+          { result: 1 },
+          { result: ['id-a', String(now - 1000), 'id-b', String(now - 2000)] },
+          {
+            result: [
+              'id-a', JSON.stringify({ label: 'iPhone · iOS 17.2', platform: 'ios', lastSeen: now - 1000 }),
+              'id-stale', JSON.stringify({ label: 'Pixel 8 · Android 14', platform: 'android', lastSeen: now - 999_000 }),
+            ],
+          },
+        ],
+      };
+    }));
+    const result = await getOnlineDevices(now);
+    expect(result).toEqual({
+      online: 2,
+      devices: [
+        { deviceId: 'id-a', label: 'iPhone · iOS 17.2', platform: 'ios', lastSeen: now - 1000 },
+        { deviceId: 'id-b', label: '未知设备', platform: 'unknown', lastSeen: now - 2000 },
+      ],
+    });
+    // 过期字段被 HDEL 清理
+    expect(calls[1]).toEqual([['HDEL', 'online:device-info', 'id-stale']]);
+  });
+
+  it('封禁：写入封禁名单并移出在线集合；查封禁看到期时间', async () => {
+    configure();
+    const now = 1_700_000_000_000;
+    const id = '11111111-1111-4111-8111-111111111111';
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => [{ result: 1 }, { result: 1 }, { result: 1 }, { result: 0 }],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await banDevice(id, now)).toBe(true);
+    const commands = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(commands[0]).toEqual(['ZADD', 'online:banned-devices', now + 30 * 24 * 60 * 60 * 1000, id]);
+    expect(commands[1]).toEqual(['ZREM', 'online:devices', id]);
+    expect(commands[2]).toEqual(['HDEL', 'online:device-info', id]);
+
+    // 未到期 → 被封；已过期/无记录 → 未封；Redis 故障 → fail-open
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => [{ result: String(now + 1000) }] })));
+    expect(await isDeviceBanned(id, now)).toBe(true);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => [{ result: String(now - 1000) }] })));
+    expect(await isDeviceBanned(id, now)).toBe(false);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => [{ result: null }] })));
+    expect(await isDeviceBanned(id, now)).toBe(false);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => [] })));
+    expect(await isDeviceBanned(id, now)).toBe(false);
+
+    const unbanMock = vi.fn(async () => ({ ok: true, json: async () => [{ result: 1 }] }));
+    vi.stubGlobal('fetch', unbanMock);
+    expect(await unbanDevice(id)).toBe(true);
+    const unbanCommands = JSON.parse(String((unbanMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(unbanCommands).toEqual([['ZREM', 'online:banned-devices', id]]);
   });
 });

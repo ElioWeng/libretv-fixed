@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
-import { SESSION_COOKIE, checkPassword, checkRateLimit, clearRateLimit, sessionFromCookieHeader, signSession, verifySession } from './auth';
+import { SESSION_COOKIE, checkPassword, checkRateLimit, clearRateLimit, parseSession, sessionFromCookieHeader, sessionInfoFromCookieHeader, signSession, verifySession } from './auth';
 
 /**
  * 会话鉴权单测：HMAC 签名/校验、过期、防篡改、密码恒定时间比较、登录限流。
@@ -48,6 +48,24 @@ describe('signSession / verifySession', () => {
     const naiveSecret = crypto.createHash('sha256').update(TEST_PASSWORD).digest('hex');
     const naive = crypto.createHmac('sha256', naiveSecret).update(payload).digest('hex');
     expect(verifySession(`${payload}.${naive}`)).toBe(false);
+  });
+
+  it('带 deviceId 签发：解析出绑定设备，篡改 deviceId 被拒绝', () => {
+    const deviceId = '11111111-1111-4111-8111-111111111111';
+    const { token } = signSession(deviceId);
+    expect(verifySession(token)).toBe(true);
+    expect(parseSession(token)?.deviceId).toBe(deviceId);
+    expect(sessionInfoFromCookieHeader(`${SESSION_COOKIE}=${token}`)?.deviceId).toBe(deviceId);
+    // 换一个 deviceId 沿用旧签名 → 签名对不上
+    const forged = token.replace(deviceId, '22222222-2222-4222-8222-222222222222');
+    expect(verifySession(forged)).toBe(false);
+  });
+
+  it('旧格式 token（无 deviceId）仍有效，deviceId 为 null', () => {
+    const { token } = signSession();
+    expect(parseSession(token)?.deviceId).toBeNull();
+    // 非法 deviceId 不进 token，退回旧格式
+    expect(parseSession(signSession('not-a-uuid').token)?.deviceId).toBeNull();
   });
 
   it('格式非法的 token 一律拒绝', () => {
