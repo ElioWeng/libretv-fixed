@@ -7,6 +7,7 @@ import { AuthProvider } from './auth';
 import { ThemeProvider } from './theme';
 import { GlobalDownloadManager } from './download-manager';
 import { SwRegister } from './SwRegister';
+import { SplashScreen } from './splash-screen';
 import { Heartbeat } from './heartbeat';
 import { useAppStore, hydrateLiveProbeResults } from '@/lib/store';
 import { api, STATUS_QUERY_KEY } from '@/lib/client-api';
@@ -53,6 +54,8 @@ export function Providers({ children }: { children: ReactNode }) {
               挂在 Header 里会让 /watch 等不渲染 Header 的页面派发的事件凭空丢失 */}
           <GlobalDownloadManager />
           <SwRegister />
+          {/* 开屏动画：整页加载播一次，盖住登录框，约 1.5 秒淡出（点按可跳过） */}
+          <SplashScreen />
           <AuthProvider>
             {/* 在线设备心跳：依赖 AuthProvider 的登录态，必须挂在它内部 */}
             <Heartbeat />

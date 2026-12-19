@@ -244,6 +244,86 @@ body {
 }
 
 /*
+ * 开屏动画（SplashScreen）：全屏品牌遮罩，图标弹簧入场 + 标题上浮 + 进度线，
+ * 约 1.15 秒后整层淡出放大移除。只动画 transform/opacity，不动画 blur 防掉帧；
+ * 系统开启「减弱动态效果」时整层直接隐藏，绝不挡操作。
+ */
+.splash-screen {
+  background:
+    radial-gradient(70% 50% at 50% 0%, rgba(35, 173, 229, 0.16), transparent 70%),
+    radial-gradient(60% 45% at 85% 100%, rgba(255, 60, 120, 0.10), transparent 70%),
+    rgb(var(--c-page));
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+.splash-leaving {
+  opacity: 0;
+  transform: scale(1.04);
+  pointer-events: none;
+}
+.splash-glow {
+  position: absolute;
+  width: 55vmin;
+  height: 55vmin;
+  border-radius: 9999px;
+  filter: blur(60px);
+  opacity: 0.5;
+  animation: splash-glow-breathe 1.6s ease-in-out both;
+  pointer-events: none;
+}
+.splash-glow-blue {
+  top: -18vmin;
+  left: -12vmin;
+  background: rgba(0, 204, 255, 0.35);
+}
+.splash-glow-pink {
+  right: -14vmin;
+  bottom: -20vmin;
+  background: rgba(255, 60, 120, 0.30);
+  animation-delay: 120ms;
+}
+@keyframes splash-glow-breathe {
+  from { opacity: 0; transform: scale(0.8); }
+  to { opacity: 0.5; transform: scale(1); }
+}
+.splash-logo {
+  animation: splash-logo-in 0.7s cubic-bezier(0.22, 1.36, 0.36, 1) both;
+}
+@keyframes splash-logo-in {
+  from { opacity: 0; transform: translateY(28px) scale(0.7); }
+  55% { opacity: 1; transform: translateY(-6px) scale(1.05); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.splash-title {
+  animation: splash-rise-in 0.65s cubic-bezier(0.22, 1.36, 0.36, 1) 160ms both;
+}
+.splash-subtitle {
+  animation: splash-rise-in 0.65s cubic-bezier(0.22, 1.36, 0.36, 1) 280ms both;
+}
+@keyframes splash-rise-in {
+  from { opacity: 0; transform: translateY(20px); }
+  55% { opacity: 1; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.splash-bar-track {
+  background: rgb(var(--c-line) / 0.6);
+  animation: splash-rise-in 0.5s ease 380ms both;
+}
+.splash-bar {
+  background: linear-gradient(to right, #00ccff, #ff3c78);
+  transform-origin: left;
+  animation: splash-bar-fill 1.05s cubic-bezier(0.65, 0, 0.35, 1) 120ms both;
+}
+@keyframes splash-bar-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-screen {
+    display: none;
+  }
+}
+
+/*
  * iOS Safari 在聚焦字号小于 16px 的输入框时会强制放大整页，
  * 且放大后不会自动缩回（页面表现为"错位"）。
  * 表单控件在触屏窄屏统一提到 16px；桌面端保持原字号。
