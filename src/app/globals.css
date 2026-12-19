@@ -244,78 +244,215 @@ body {
 }
 
 /*
- * 开屏动画（SplashScreen）：全屏品牌遮罩，图标弹簧入场 + 标题上浮 + 进度线，
- * 约 1.15 秒后整层淡出放大移除。只动画 transform/opacity，不动画 blur 防掉帧；
+ * 开屏动画·高级版（SplashScreen）：电影感品牌揭示。
+ * 深空底 + 极光光晕漂移 + 微光粒子 + 胶片噪点/暗角；图标流光环旋转、牌面高光扫过；
+ * 标题逐字去模糊浮现带渐变流光，副标题字距展开，细进度线光点推进；
+ * 约 1.5 秒后整层 clip 上掀如幕布拉开。只动画 transform/opacity/filter(小面积)；
  * 系统开启「减弱动态效果」时整层直接隐藏，绝不挡操作。
  */
 .splash-screen {
   background:
-    radial-gradient(70% 50% at 50% 0%, rgba(35, 173, 229, 0.16), transparent 70%),
-    radial-gradient(60% 45% at 85% 100%, rgba(255, 60, 120, 0.10), transparent 70%),
+    radial-gradient(80% 55% at 50% -10%, rgba(0, 204, 255, 0.18), transparent 70%),
+    radial-gradient(65% 50% at 90% 110%, rgba(255, 60, 120, 0.14), transparent 70%),
+    radial-gradient(120% 90% at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%),
     rgb(var(--c-page));
-  transition: opacity 0.45s ease, transform 0.45s ease;
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 0.65s cubic-bezier(0.76, 0, 0.24, 1);
 }
 .splash-leaving {
-  opacity: 0;
-  transform: scale(1.04);
+  clip-path: inset(0 0 100% 0);
   pointer-events: none;
 }
+.splash-inner {
+  transition: transform 0.65s cubic-bezier(0.76, 0, 0.24, 1), opacity 0.5s ease;
+}
+.splash-leaving .splash-inner {
+  transform: translateY(36px) scale(0.97);
+  opacity: 0;
+}
+/* 极光光晕 */
 .splash-glow {
   position: absolute;
-  width: 55vmin;
-  height: 55vmin;
+  width: 60vmin;
+  height: 60vmin;
   border-radius: 9999px;
-  filter: blur(60px);
-  opacity: 0.5;
-  animation: splash-glow-breathe 1.6s ease-in-out both;
+  filter: blur(70px);
   pointer-events: none;
 }
 .splash-glow-blue {
-  top: -18vmin;
-  left: -12vmin;
-  background: rgba(0, 204, 255, 0.35);
+  top: -22vmin;
+  left: -14vmin;
+  background: rgba(0, 204, 255, 0.32);
+  animation: splash-glow-drift 2.2s ease-in-out both;
 }
 .splash-glow-pink {
-  right: -14vmin;
-  bottom: -20vmin;
-  background: rgba(255, 60, 120, 0.30);
-  animation-delay: 120ms;
+  right: -16vmin;
+  bottom: -24vmin;
+  background: rgba(255, 60, 120, 0.28);
+  animation: splash-glow-drift 2.2s ease-in-out 160ms both reverse;
 }
-@keyframes splash-glow-breathe {
-  from { opacity: 0; transform: scale(0.8); }
-  to { opacity: 0.5; transform: scale(1); }
+@keyframes splash-glow-drift {
+  from { opacity: 0; transform: translate(0, 0) scale(0.75); }
+  45% { opacity: 0.85; }
+  to { opacity: 0.6; transform: translate(6vmin, 4vmin) scale(1.12); }
 }
-.splash-logo {
-  animation: splash-logo-in 0.7s cubic-bezier(0.22, 1.36, 0.36, 1) both;
+/* 微光粒子：升起 + 明灭 */
+.splash-particle {
+  position: absolute;
+  border-radius: 9999px;
+  background: rgba(190, 230, 255, 0.9);
+  box-shadow: 0 0 6px 1px rgba(0, 204, 255, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  animation: splash-particle-rise 1.9s ease-out var(--particle-delay, 0ms) both;
+}
+@keyframes splash-particle-rise {
+  0% { opacity: 0; transform: translateY(14px) scale(0.6); }
+  35% { opacity: 0.9; }
+  100% { opacity: 0; transform: translateY(-46px) scale(1.15); }
+}
+/* 胶片噪点（SVG 湍流纹理，低透明度抖动）+ 暗角 */
+.splash-grain {
+  position: absolute;
+  inset: -60px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+  opacity: 0.05;
+  pointer-events: none;
+  animation: splash-grain-shift 0.9s steps(4) infinite;
+}
+@keyframes splash-grain-shift {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(-18px, 12px); }
+  50% { transform: translate(14px, -16px); }
+  75% { transform: translate(-10px, -8px); }
+  100% { transform: translate(0, 0); }
+}
+.splash-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(90% 70% at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.5) 100%);
+  pointer-events: none;
+}
+/* 图标牌 + 流光环 */
+.splash-logo-wrap {
+  position: relative;
+  animation: splash-logo-in 0.85s cubic-bezier(0.22, 1.36, 0.36, 1) both;
 }
 @keyframes splash-logo-in {
-  from { opacity: 0; transform: translateY(28px) scale(0.7); }
-  55% { opacity: 1; transform: translateY(-6px) scale(1.05); }
+  from { opacity: 0; transform: translateY(34px) scale(0.68); }
+  55% { opacity: 1; transform: translateY(-7px) scale(1.05); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-.splash-title {
-  animation: splash-rise-in 0.65s cubic-bezier(0.22, 1.36, 0.36, 1) 160ms both;
+.splash-ring {
+  position: absolute;
+  inset: -14px;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(0, 204, 255, 0.9) 70deg,
+    transparent 150deg,
+    rgba(255, 60, 120, 0.9) 230deg,
+    transparent 310deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+  animation: splash-ring-spin 1.8s cubic-bezier(0.65, 0, 0.35, 1) both;
+  pointer-events: none;
 }
+@keyframes splash-ring-spin {
+  from { opacity: 0; transform: rotate(-140deg) scale(0.9); }
+  30% { opacity: 1; }
+  to { opacity: 0.9; transform: rotate(160deg) scale(1); }
+}
+.splash-logo {
+  position: relative;
+  overflow: hidden;
+}
+/* 牌面高光扫过 */
+.splash-shine {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.45) 48%,
+    rgba(255, 255, 255, 0.08) 55%,
+    transparent 70%
+  );
+  transform: translateX(-130%);
+  animation: splash-shine-sweep 0.9s ease 620ms both;
+  pointer-events: none;
+}
+@keyframes splash-shine-sweep {
+  from { transform: translateX(-130%); }
+  to { transform: translateX(130%); }
+}
+/* 标题逐字揭示：去模糊 + 上浮，渐变流光 */
+.splash-letter {
+  display: inline-block;
+  background: linear-gradient(100deg, #7dd8ff 0%, #00ccff 30%, #ffffff 50%, #ff7aa8 72%, #ff3c78 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  opacity: 0;
+  animation:
+    splash-letter-in 0.7s cubic-bezier(0.22, 1.2, 0.36, 1) var(--letter-delay, 0ms) both,
+    splash-letter-shimmer 1.6s ease var(--letter-delay, 0ms) both;
+}
+@keyframes splash-letter-in {
+  from { opacity: 0; transform: translateY(26px) scale(0.92); filter: blur(14px); }
+  60% { opacity: 1; filter: blur(0); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+@keyframes splash-letter-shimmer {
+  from { background-position: 110% 0; }
+  to { background-position: -30% 0; }
+}
+/* 副标题字距展开 */
 .splash-subtitle {
-  animation: splash-rise-in 0.65s cubic-bezier(0.22, 1.36, 0.36, 1) 280ms both;
+  opacity: 0;
+  animation: splash-subtitle-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) 820ms both;
 }
-@keyframes splash-rise-in {
-  from { opacity: 0; transform: translateY(20px); }
-  55% { opacity: 1; transform: translateY(-3px); }
-  to { opacity: 1; transform: translateY(0); }
+@keyframes splash-subtitle-in {
+  from { opacity: 0; letter-spacing: 0.08em; transform: translateY(10px); }
+  to { opacity: 1; letter-spacing: 0.42em; transform: translateY(0); }
 }
+/* 细进度线 + 推进光点 */
 .splash-bar-track {
-  background: rgb(var(--c-line) / 0.6);
-  animation: splash-rise-in 0.5s ease 380ms both;
+  position: relative;
+  background: rgb(var(--c-line) / 0.55);
+  opacity: 0;
+  animation: splash-fade-in 0.5s ease 700ms both;
 }
 .splash-bar {
+  position: relative;
   background: linear-gradient(to right, #00ccff, #ff3c78);
+  box-shadow: 0 0 10px rgba(0, 204, 255, 0.55);
   transform-origin: left;
-  animation: splash-bar-fill 1.05s cubic-bezier(0.65, 0, 0.35, 1) 120ms both;
+  animation: splash-bar-fill 1.3s cubic-bezier(0.65, 0, 0.35, 1) 240ms both;
+}
+.splash-bar::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 0 10px 2px rgba(255, 122, 168, 0.8);
+  transform: translateY(-50%);
 }
 @keyframes splash-bar-fill {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
+}
+@keyframes splash-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .splash-screen {
