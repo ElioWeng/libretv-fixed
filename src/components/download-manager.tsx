@@ -23,7 +23,7 @@ import {
 } from '@/lib/download-saver';
 import { Switch } from './settings-shared';
 import { SpaceSection, SPACE_UPDATED_EVENT } from './space-section';
-import type { SpaceItem } from '@/lib/space';
+import { spaceStreamUrl, type SpaceItem } from '@/lib/space';
 import {
   clearOfflineParts,
   createOfflineTarget,
@@ -413,7 +413,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   const onPlaySpace = (item: SpaceItem) => {
     setPlaying({
       title: item.title,
-      url: item.url,
+      url: spaceStreamUrl(item.url),
       posKey: `libretv-space-pos-${item.pathname}`,
       badge: '云端空间 · 看完自动删',
       revoke: false,
@@ -709,6 +709,8 @@ function OfflinePlayer({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSaveRef = useRef(0);
+  // 画面模式：contain 完整画面（老番4:3两侧黑边）/ cover 铺满屏幕（裁上下）
+  const [fill, setFill] = useState(false);
 
   const savePos = useCallback(() => {
     const v = videoRef.current;
@@ -737,6 +739,13 @@ function OfflinePlayer({
         <span className="text-xs text-white/60 shrink-0">{badge}</span>
         <button
           type="button"
+          className={`px-2.5 py-1 rounded-full text-xs shrink-0 ${fill ? 'bg-accent text-white' : 'bg-white/10 text-white'}`}
+          onClick={() => setFill((v) => !v)}
+        >
+          {fill ? '完整画面' : '铺满屏幕'}
+        </button>
+        <button
+          type="button"
           aria-label="关闭播放"
           className="p-2 rounded-full bg-white/10 text-white shrink-0"
           onClick={() => {
@@ -754,7 +763,7 @@ function OfflinePlayer({
           controls
           autoPlay
           playsInline
-          className="w-full h-full max-h-full bg-black"
+          className={`w-full h-full max-h-full bg-black ${fill ? 'object-cover' : 'object-contain'}`}
           onLoadedMetadata={(e) => {
             const v = e.currentTarget;
             try {

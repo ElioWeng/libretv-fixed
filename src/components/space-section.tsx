@@ -6,7 +6,7 @@ import { Icon } from './icon';
 import { useToast } from './toast';
 import { db } from '@/lib/db';
 import { createOfflineTarget, formatBytes } from '@/lib/offline-library';
-import { spacePathnameForTitle, type SpaceItem } from '@/lib/space';
+import { spacePathnameForTitle, spaceStreamUrl, type SpaceItem } from '@/lib/space';
 
 /** 云端空间内容变更事件（播放看完自动删除后通知列表刷新） */
 export const SPACE_UPDATED_EVENT = 'libretv:space-updated';
@@ -117,7 +117,7 @@ export function SpaceSection({
         toast(`《${item.title}》已在本机离线库里`, 'info');
         return;
       }
-      const res = await fetch(item.url);
+      const res = await fetch(spaceStreamUrl(item.url));
       if (!res.ok || !res.body) throw new Error(`下载失败 HTTP ${res.status}`);
       const target = createOfflineTarget(id, `${item.title}.mp4`);
       const reader = res.body.getReader();

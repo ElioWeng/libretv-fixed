@@ -50,3 +50,8 @@ export function isSpaceBlobUrl(url: string): boolean {
     return false;
   }
 }
+
+/** 站内中转播放地址（Blob 直链大陆直连不通，走本站域名，见 /api/space/stream） */
+export function spaceStreamUrl(blobUrl: string): string {
+  return `/api/space/stream?u=${encodeURIComponent(blobUrl)}`;
+}
