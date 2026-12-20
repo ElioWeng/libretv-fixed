@@ -185,7 +185,8 @@ export const SOURCE_DISABLE_THRESHOLD = 2;
  * 而偶发的网络抖动又不该被长期惩罚，所以第 1 级保持得很轻。
  * 下标 i 对应第 i+1 次停用；超出数组长度则进入长期停用（permanent）。
  */
-export const SOURCE_DISABLE_LADDER = [30 * 60 * 1000, 24 * 60 * 60 * 1000];
+export const SOURCE_DISABLE_LADDER = [5 * 60 * 1000];
+/** 停用一律 5 分钟后自动恢复、永不长期停用（Ma 2026-12-21 定：源一掉自己恢复） */
 
 /** 一次「源被自动停用」的事件，供调用方按级别提示 */
 export interface SourceDisableEvent {
@@ -774,14 +775,10 @@ export const useAppStore = create<AppState>()(
             } else {
               // 第 N 次被停用 → 取阶梯第 N 级；阶梯用尽则进入长期停用
               const nextLevel = disableCount + 1;
-              const ttlMs: number | undefined = SOURCE_DISABLE_LADDER[nextLevel - 1];
+              const ttlMs = SOURCE_DISABLE_LADDER[Math.min(nextLevel - 1, SOURCE_DISABLE_LADDER.length - 1)];
               entry.disableCount = nextLevel;
-              if (ttlMs === undefined) {
-                entry.permanent = true;
-              } else {
-                entry.disabledUntil = now + ttlMs;
-              }
-              events.push({ key: o.sourceKey, level: nextLevel, permanent: ttlMs === undefined, ttlMs });
+              entry.disabledUntil = now + ttlMs;
+              events.push({ key: o.sourceKey, level: nextLevel, permanent: false, ttlMs });
             }
           }
           health[o.sourceKey] = entry;
@@ -1060,7 +1057,9 @@ export function isSourceDisabled(
 ): boolean {
   const e = state.sourceHealth[key];
   if (!e) return false;
-  return e.permanent === true || (!!e.disabledUntil && e.disabledUntil > now);
+  // 旧版长期停用记录也按 5 分钟到期自动恢复，不再需要手动点
+  if (e.permanent === true) return now - e.timestamp < SOURCE_DISABLE_LADDER[0];
+  return !!e.disabledUntil && e.disabledUntil > now;
 }
 
 /**

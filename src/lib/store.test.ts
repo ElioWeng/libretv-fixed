@@ -308,7 +308,7 @@ describe('点播源自动停用阶梯', () => {
     expect(isSourceDisabled(store(), 'a')).toBe(false);
 
     const events = failTwice('a');
-    expect(events[0]).toMatchObject({ level: 2, permanent: false, ttlMs: SOURCE_DISABLE_LADDER[1] });
+    expect(events[0]).toMatchObject({ level: 2, permanent: false, ttlMs: SOURCE_DISABLE_LADDER[0] });
   });
 
   it('阶梯用尽 → 长期停用，不随到期恢复，须手动清除', () => {
@@ -317,7 +317,7 @@ describe('点播源自动停用阶梯', () => {
     failTwice('a');
     expire('a');
     const events = failTwice('a');
-    expect(events[0]).toMatchObject({ level: 3, permanent: true });
+    expect(events[0]).toMatchObject({ level: 3, permanent: false, ttlMs: SOURCE_DISABLE_LADDER[0] });
     expect(events[0].ttlMs).toBeUndefined();
 
     // 即便把停用时间挪到过去也不会自动恢复

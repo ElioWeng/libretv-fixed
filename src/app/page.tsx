@@ -337,8 +337,8 @@ function HomeContent() {
 
             {disabledSources.length > 0 && (
               <div className="mb-3 text-xs text-faint bg-chip rounded-lg px-3 py-2">
-                {disabledSources.length} 个源因连续超时/失败已暂停参与搜索（临时停用的到期自动恢复，
-                长期停用的需在设置中手动恢复）：{disabledSources.map((key) => sourceName(key)).join('、')}
+                {disabledSources.length} 个源因连续超时/失败已暂停参与搜索（5 分钟后自动恢复）：
+                {disabledSources.map((key) => sourceName(key)).join('、')}
               </div>
             )}
 

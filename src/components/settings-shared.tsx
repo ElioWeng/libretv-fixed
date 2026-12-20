@@ -240,16 +240,16 @@ export function HealthBadge({ sourceKey }: { sourceKey: string }) {
   if (!entry) return null;
 
   const permanent = entry.permanent === true;
-  const disabled = permanent || (!!entry.disabledUntil && entry.disabledUntil > Date.now());
+  const disabled = (permanent && Date.now() - entry.timestamp < 5 * 60 * 1000) || (!!entry.disabledUntil && entry.disabledUntil > Date.now());
   if (disabled) {
     // 长期停用（阶梯用尽）没有到期时间，展示为红色并提示需手动恢复
-    const remainText = formatDisableTtl((entry.disabledUntil ?? 0) - Date.now());
+    const remainText = formatDisableTtl((permanent ? entry.timestamp + 5 * 60 * 1000 : entry.disabledUntil ?? 0) - Date.now());
     return (
       <span className="flex items-center gap-1 shrink-0">
         <span
           className={cn(
             'inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded',
-            permanent ? 'bg-danger/15 text-danger' : 'bg-warning/15 text-warning'
+            'bg-warning/15 text-warning'
           )}
           title={
             permanent
@@ -258,7 +258,7 @@ export function HealthBadge({ sourceKey }: { sourceKey: string }) {
           }
         >
           <Icon name="clock" className="w-3 h-3" />
-          {permanent ? '已停用' : remainText}
+          {remainText}
         </span>
         <button
           className="text-[10px] px-1.5 py-0.5 rounded text-muted hover:text-accent hover:bg-hover transition-colors"
