@@ -147,7 +147,7 @@ export function SearchHistoryDropdown({
     <div
       className={cn(
         'absolute left-0 right-0 top-full z-40 overflow-hidden text-left',
-        'rounded-b-xl glass-strong border-t-0 border-accent animate-fade-in'
+        'rounded-b-xl glass-panel border-t-0 border-accent animate-fade-in'
       )}
     >
       <div className="flex items-center justify-between pl-4 pr-2 py-2 border-b border-line">
