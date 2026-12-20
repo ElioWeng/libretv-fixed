@@ -710,8 +710,10 @@ function OfflinePlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSaveRef = useRef(0);
   const hideTimerRef = useRef<number | null>(null);
-  // 画面模式：contain 完整画面（老番4:3两侧黑边）/ cover 铺满屏幕（裁上下）
-  const [fill, setFill] = useState(false);
+  // 画面模式：默认铺满全屏（Ma 2026-12-20 定），切换后记住偏好
+  const [fill, setFill] = useState(() => {
+    try { return localStorage.getItem('libretv-player-fill') !== '0'; } catch { return true; }
+  });
   const [playing, setPlaying] = useState(true);
   const [showUi, setShowUi] = useState(true);
   const [current, setCurrent] = useState(0);
@@ -782,7 +784,13 @@ function OfflinePlayer({
         <button
           type="button"
           className={`px-2.5 py-1 rounded-full text-xs shrink-0 ${fill ? 'bg-accent text-white' : 'bg-white/10 text-white'}`}
-          onClick={() => { setFill((v) => !v); pokeUi(); }}
+          onClick={() => {
+            setFill((v) => {
+              try { localStorage.setItem('libretv-player-fill', v ? '0' : '1'); } catch { /* 忽略 */ }
+              return !v;
+            });
+            pokeUi();
+          }}
         >
           {fill ? '完整画面' : '铺满屏幕'}
         </button>
