@@ -714,6 +714,18 @@ function OfflinePlayer({
   const [fill, setFill] = useState(() => {
     try { return localStorage.getItem('libretv-player-fill') !== '0'; } catch { return true; }
   });
+  // 竖屏不铺满（Ma 2026-12-20 定），横屏才铺满
+  const [landscape, setLandscape] = useState(() => typeof window !== 'undefined' && window.innerWidth > window.innerHeight);
+  useEffect(() => {
+    const onResize = () => setLandscape(window.innerWidth > window.innerHeight);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+  const fillNow = fill && landscape;
   const [playing, setPlaying] = useState(true);
   const [showUi, setShowUi] = useState(true);
   const [current, setCurrent] = useState(0);
@@ -812,7 +824,7 @@ function OfflinePlayer({
           src={url}
           autoPlay
           playsInline
-          className={`absolute inset-0 w-full h-full bg-black ${fill ? 'object-cover' : 'object-contain'}`}
+          className={`absolute inset-0 w-full h-full bg-black ${fillNow ? 'object-cover' : 'object-contain'}`}
           onClick={() => { if (showUi) setShowUi(false); else pokeUi(); }}
           onPlay={() => { setPlaying(true); pokeUi(); }}
           onPause={() => { setPlaying(false); setShowUi(true); savePos(); }}
