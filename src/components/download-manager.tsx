@@ -709,8 +709,13 @@ function OfflinePlayer({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSaveRef = useRef(0);
+  const hideTimerRef = useRef<number | null>(null);
   // 画面模式：contain 完整画面（老番4:3两侧黑边）/ cover 铺满屏幕（裁上下）
   const [fill, setFill] = useState(false);
+  const [playing, setPlaying] = useState(true);
+  const [showUi, setShowUi] = useState(true);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(0);
 
   const savePos = useCallback(() => {
     const v = videoRef.current;
@@ -724,23 +729,60 @@ function OfflinePlayer({
     } catch { /* 忽略 */ }
   }, [posKey]);
 
+  /** 播放中 3 秒不动屏幕自动隐藏全部按钮（Ma 定）；暂停时保持显示 */
+  const pokeUi = useCallback(() => {
+    setShowUi(true);
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      if (videoRef.current && !videoRef.current.paused) setShowUi(false);
+    }, 3000);
+  }, []);
+
   useEffect(() => {
+    pokeUi();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    };
+  }, [onClose, pokeUi]);
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) void v.play().catch(() => {});
+    else v.pause();
+    pokeUi();
+  };
+
+  const seekBy = (delta: number) => {
+    const v = videoRef.current;
+    if (!v || !Number.isFinite(v.duration)) return;
+    v.currentTime = Math.min(Math.max(0, v.currentTime + delta), v.duration);
+    pokeUi();
+  };
+
+  const fmt = (sec: number) => {
+    if (!Number.isFinite(sec) || sec < 0) return '--:--';
+    const m = Math.floor(sec / 60);
+    const s2 = Math.floor(sec % 60);
+    return `${m}:${String(s2).padStart(2, '0')}`;
+  };
+
+  const uiCls = showUi ? 'opacity-100' : 'opacity-0 pointer-events-none';
 
   return (
     <div className="fixed inset-0 z-[97] bg-black flex flex-col animate-fade-in" role="dialog" aria-modal="true" aria-label={`播放 ${title}`}>
-      <div className="flex items-center gap-2 px-3 h-14 shrink-0 pt-[env(safe-area-inset-top)]">
+      <div className={`flex items-center gap-2 px-3 h-14 shrink-0 pt-[env(safe-area-inset-top)] transition-opacity duration-300 ${uiCls}`}>
         <p className="text-sm text-white truncate flex-1">{title}</p>
         <span className="text-xs text-white/60 shrink-0">{badge}</span>
         <button
           type="button"
           className={`px-2.5 py-1 rounded-full text-xs shrink-0 ${fill ? 'bg-accent text-white' : 'bg-white/10 text-white'}`}
-          onClick={() => setFill((v) => !v)}
+          onClick={() => { setFill((v) => !v); pokeUi(); }}
         >
           {fill ? '完整画面' : '铺满屏幕'}
         </button>
@@ -756,16 +798,19 @@ function OfflinePlayer({
           <Icon name="close" className="w-5 h-5" />
         </button>
       </div>
-      <div className="flex-1 min-h-0 flex items-center justify-center pb-[env(safe-area-inset-bottom)]">
+      <div className="relative flex-1 min-h-0 pb-[env(safe-area-inset-bottom)]">
         <video
           ref={videoRef}
           src={url}
-          controls
           autoPlay
           playsInline
-          className={`w-full h-full max-h-full bg-black ${fill ? 'object-cover' : 'object-contain'}`}
+          className={`absolute inset-0 w-full h-full bg-black ${fill ? 'object-cover' : 'object-contain'}`}
+          onClick={() => { if (showUi) setShowUi(false); else pokeUi(); }}
+          onPlay={() => { setPlaying(true); pokeUi(); }}
+          onPause={() => { setPlaying(false); setShowUi(true); savePos(); }}
           onLoadedMetadata={(e) => {
             const v = e.currentTarget;
+            setDuration(v.duration || 0);
             try {
               const saved = Number(localStorage.getItem(posKey) || 0);
               if (saved > 5 && Number.isFinite(v.duration) && saved < v.duration - 10) {
@@ -773,13 +818,13 @@ function OfflinePlayer({
               }
             } catch { /* 忽略 */ }
           }}
-          onTimeUpdate={() => {
+          onTimeUpdate={(e) => {
+            setCurrent(e.currentTarget.currentTime);
             const now = Date.now();
             if (now - lastSaveRef.current < 5000) return;
             lastSaveRef.current = now;
             savePos();
           }}
-          onPause={savePos}
           onEnded={() => {
             try {
               localStorage.removeItem(posKey);
@@ -787,6 +832,54 @@ function OfflinePlayer({
             onEnded?.();
           }}
         />
+        {/* 中间按钮：快退10秒 / 播放暂停 / 快进10秒，3秒不动自动隐藏 */}
+        <div className={`absolute inset-0 flex items-center justify-center gap-10 transition-opacity duration-300 ${uiCls}`}>
+          <button type="button" aria-label="快退10秒" className="p-3 rounded-full bg-black/40 text-white text-sm font-medium" onClick={() => seekBy(-10)}>
+            -10
+          </button>
+          <button type="button" aria-label={playing ? '暂停' : '播放'} className="p-4 rounded-full bg-black/40 text-white" onClick={togglePlay}>
+            {playing ? (
+              <svg viewBox="0 0 24 24" className="w-10 h-10" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" className="w-10 h-10" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+            )}
+          </button>
+          <button type="button" aria-label="快进10秒" className="p-3 rounded-full bg-black/40 text-white text-sm font-medium" onClick={() => seekBy(10)}>
+            +10
+          </button>
+        </div>
+        {/* 底部进度条 */}
+        <div className={`absolute inset-x-0 bottom-0 flex items-center gap-2 px-3 pb-3 transition-opacity duration-300 ${uiCls}`}>
+          <span className="text-xs text-white/80 shrink-0">{fmt(current)}</span>
+          <input
+            type="range"
+            aria-label="播放进度"
+            className="flex-1 accent-white"
+            min={0}
+            max={duration || 0}
+            step={1}
+            value={Math.min(current, duration || 0)}
+            onChange={(e) => {
+              const v = videoRef.current;
+              if (v) v.currentTime = Number(e.target.value);
+              pokeUi();
+            }}
+          />
+          <span className="text-xs text-white/80 shrink-0">-{fmt(Math.max(0, duration - current))}</span>
+          <button
+            type="button"
+            aria-label="全屏"
+            className="p-2 rounded-full bg-white/10 text-white shrink-0"
+            onClick={() => {
+              const v = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+              if (v?.webkitEnterFullscreen) v.webkitEnterFullscreen();
+              else void v?.requestFullscreen?.().catch(() => {});
+              pokeUi();
+            }}
+          >
+            <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+          </button>
+        </div>
       </div>
     </div>
   );
