@@ -22,6 +22,8 @@ import {
   type SaveTarget,
 } from '@/lib/download-saver';
 import { Switch } from './settings-shared';
+import { SpaceSection, SPACE_UPDATED_EVENT } from './space-section';
+import type { SpaceItem } from '@/lib/space';
 import {
   clearOfflineParts,
   createOfflineTarget,
@@ -75,8 +77,15 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   const [chunkCache, setChunkCache] = useState(true);
   const [proxy, setProxy] = useState(false);
   const [storage, setStorage] = useState<StorageEstimateInfo | null>(null);
-  /** 离线播放中：条目 + 已拼好的 Blob URL（关闭时 revoke） */
-  const [playing, setPlaying] = useState<{ entry: DownloadTaskEntry; url: string } | null>(null);
+  /** 播放中：本机离线（Blob URL，关闭 revoke）或云端空间（直链，看完自动删） */
+  const [playing, setPlaying] = useState<{
+    title: string;
+    url: string;
+    posKey: string;
+    badge: string;
+    revoke: boolean;
+    onEnded?: () => void;
+  } | null>(null);
   const running = useRef(new Map<string, RunningHandle>());
   /**
    * 排队中、尚未移交给 runDownloadJob 的保存目标。按 taskId 分槽，避免并发入队时
@@ -388,10 +397,44 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   const onPlayOffline = async (entry: DownloadTaskEntry) => {
     try {
       const url = await loadOfflineBlobUrl(entry.id, entry.offlineParts ?? 0);
-      setPlaying({ entry, url });
+      setPlaying({
+        title: entry.title,
+        url,
+        posKey: `libretv-offline-pos-${entry.id}`,
+        badge: '离线播放',
+        revoke: true,
+      });
     } catch (err) {
       toast(err instanceof Error ? err.message : '离线内容打开失败', 'error');
     }
+  };
+
+  /** 云端空间播放：直链在线播，播完自动从空间删除（Ma 定） */
+  const onPlaySpace = (item: SpaceItem) => {
+    setPlaying({
+      title: item.title,
+      url: item.url,
+      posKey: `libretv-space-pos-${item.pathname}`,
+      badge: '云端空间 · 看完自动删',
+      revoke: false,
+      onEnded: () => {
+        void (async () => {
+          try {
+            const res = await fetch('/api/space', {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: item.url }),
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            toast(`《${item.title}》看完了，已从云端空间自动删除`, 'success');
+          } catch {
+            toast(`《${item.title}》自动删除失败，可在云端空间里手动删`, 'error');
+          } finally {
+            window.dispatchEvent(new CustomEvent(SPACE_UPDATED_EVENT));
+          }
+        })();
+      },
+    });
   };
 
   /** 把离线库里的整集导出保存到设备文件（拼 Blob 后触发浏览器下载） */
@@ -485,8 +528,9 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
 
   return (
     <>
-    <Drawer open={isOpen} onClose={onClose} title="离线库" width="max-w-lg">
+    <Drawer open={isOpen} onClose={onClose} title="我的空间" width="max-w-lg">
       <div className="space-y-3">
+        <SpaceSection active={isOpen} onPlay={onPlaySpace} />
         <div className="card p-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm text-content">经服务器中转下载</p>
@@ -629,10 +673,13 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     </Drawer>
     {playing && (
       <OfflinePlayer
-        entry={playing.entry}
+        title={playing.title}
         url={playing.url}
+        posKey={playing.posKey}
+        badge={playing.badge}
+        onEnded={playing.onEnded}
         onClose={() => {
-          URL.revokeObjectURL(playing.url);
+          if (playing.revoke) URL.revokeObjectURL(playing.url);
           setPlaying(null);
         }}
       />
@@ -646,17 +693,22 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
  * 进度按任务存 localStorage，关掉重开续播；播完清进度。
  */
 function OfflinePlayer({
-  entry,
+  title,
   url,
+  posKey,
+  badge,
+  onEnded,
   onClose,
 }: {
-  entry: DownloadTaskEntry;
+  title: string;
   url: string;
+  posKey: string;
+  badge: string;
+  onEnded?: () => void;
   onClose: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSaveRef = useRef(0);
-  const posKey = `libretv-offline-pos-${entry.id}`;
 
   const savePos = useCallback(() => {
     const v = videoRef.current;
@@ -679,13 +731,13 @@ function OfflinePlayer({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-[97] bg-black flex flex-col animate-fade-in" role="dialog" aria-modal="true" aria-label={`离线播放 ${entry.title}`}>
+    <div className="fixed inset-0 z-[97] bg-black flex flex-col animate-fade-in" role="dialog" aria-modal="true" aria-label={`播放 ${title}`}>
       <div className="flex items-center gap-2 px-3 h-14 shrink-0 pt-[env(safe-area-inset-top)]">
-        <p className="text-sm text-white truncate flex-1">{entry.title}</p>
-        <span className="text-xs text-white/60 shrink-0">离线播放</span>
+        <p className="text-sm text-white truncate flex-1">{title}</p>
+        <span className="text-xs text-white/60 shrink-0">{badge}</span>
         <button
           type="button"
-          aria-label="关闭离线播放"
+          aria-label="关闭播放"
           className="p-2 rounded-full bg-white/10 text-white shrink-0"
           onClick={() => {
             savePos();
@@ -723,6 +775,7 @@ function OfflinePlayer({
             try {
               localStorage.removeItem(posKey);
             } catch { /* 忽略 */ }
+            onEnded?.();
           }}
         />
       </div>
