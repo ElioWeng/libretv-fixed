@@ -114,7 +114,7 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
             <IconButton label="观看历史" onClick={() => setHistoryOpen(true)}>
               <Icon name="clock" />
             </IconButton>
-            <IconButton label="下载管理" onClick={requestShowDownloadManager}>
+            <IconButton label="离线库" onClick={requestShowDownloadManager}>
               <Icon name="download" />
             </IconButton>
             <IconButton label="设置" onClick={() => setSettingsOpen(true)}>
@@ -124,6 +124,16 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
 
           {/* 手机：设置直接露出（最常用），其余收进汉堡菜单 */}
           <div className="sm:hidden flex items-center gap-1 shrink-0">
+            {/* 离线库直接露出：断网时也要能一键进，不埋汉堡菜单 */}
+            <IconButton
+              label="离线库"
+              onClick={() => {
+                closeMenu();
+                requestShowDownloadManager();
+              }}
+            >
+              <Icon name="download" />
+            </IconButton>
             {/* 与菜单项一致：打开抽屉前先收起菜单，否则关掉设置后汉堡菜单还摊在那儿 */}
             <IconButton
               label="设置"
@@ -174,7 +184,7 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
                   requestShowDownloadManager();
                 }}
               >
-                下载管理
+                离线库
               </MenuAction>
             </div>
             <div className="mt-1.5 flex items-center justify-between rounded-lg glass-card px-3 py-2">

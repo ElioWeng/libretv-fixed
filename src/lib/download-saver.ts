@@ -15,8 +15,8 @@
  */
 
 export interface SaveTarget {
-  /** 'fs' = 磁盘直写；'memory' = 内存聚合 */
-  kind: 'fs' | 'memory';
+  /** 'fs' = 磁盘直写；'memory' = 内存聚合；'offline' = 站内离线库分块落盘 */
+  kind: 'fs' | 'memory' | 'offline';
   /** 建议文件名：内存模式重复触发保存时沿用 */
   filename: string;
   write(data: Uint8Array): Promise<void>;

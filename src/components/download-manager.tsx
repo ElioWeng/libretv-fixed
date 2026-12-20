@@ -22,6 +22,16 @@ import {
   type SaveTarget,
 } from '@/lib/download-saver';
 import { Switch } from './settings-shared';
+import {
+  clearOfflineParts,
+  createOfflineTarget,
+  estimateStorage,
+  formatBytes,
+  loadOfflineBlobUrl,
+  requestPersistentStorage,
+  type OfflineTarget,
+  type StorageEstimateInfo,
+} from '@/lib/offline-library';
 
 /**
  * 全局下载管理器（UI 采用本站 Drawer 模式）：
@@ -45,6 +55,9 @@ export interface AddDownloadPayload {
   url: string;
   title: string;
   format?: 'TS' | 'MP4';
+  /** 存入站内离线库（断网可在站内直接播放），不弹保存位置选择 */
+  offline?: boolean;
+  pic?: string;
 }
 
 /** 运行中的任务句柄（不进持久化） */
@@ -61,6 +74,9 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   const [capability, setCapability] = useState<'fs-access' | 'memory'>('memory');
   const [chunkCache, setChunkCache] = useState(true);
   const [proxy, setProxy] = useState(false);
+  const [storage, setStorage] = useState<StorageEstimateInfo | null>(null);
+  /** 离线播放中：条目 + 已拼好的 Blob URL（关闭时 revoke） */
+  const [playing, setPlaying] = useState<{ entry: DownloadTaskEntry; url: string } | null>(null);
   const running = useRef(new Map<string, RunningHandle>());
   /**
    * 排队中、尚未移交给 runDownloadJob 的保存目标。按 taskId 分槽，避免并发入队时
@@ -97,9 +113,17 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
   const startTask = useCallback(
     async (entry: DownloadTaskEntry) => {
       if (running.current.has(entry.id)) return;
-      // 目标在用户手势内选好并按 taskId 排队。取走即移交所有权：成功时由
-      // runDownloadJob close，失败/取消时由本函数或 onCancel abort。
-      const target = targets.current.takePending(entry.id) ?? createInvalidSaveTarget();
+      // 离线库任务的目标是 Cache Storage 分块落盘，无需用户手势选位置，
+      // 启动时现建即可；重写前清掉上一轮的残缺 MP4 分块（TS 断点分片保留续传）。
+      // 普通任务目标在用户手势内选好并按 taskId 排队，取走即移交所有权。
+      let target: SaveTarget | OfflineTarget;
+      if (entry.offline) {
+        await clearOfflineParts(entry.id);
+        target = createOfflineTarget(entry.id, `${entry.title}.mp4`);
+      } else {
+        target = targets.current.takePending(entry.id) ?? createInvalidSaveTarget();
+      }
+      const offlineTarget = target.kind === 'offline' ? (target as OfflineTarget) : null;
       const abort = new AbortController();
       const pause = new PauseResumeController();
       running.current.set(entry.id, { abort, pause, target });
@@ -113,7 +137,8 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
       }
 
       // 完成状态要按目标类型区分「已落盘」与「仅发起下载」（#977）。
-      const savedToDisk = target.kind === 'fs';
+      // 离线库分块已逐块落盘，属已落盘。
+      const savedToDisk = target.kind === 'fs' || target.kind === 'offline';
 
       // 进度：UI 走本地 state 实时刷新，落库按固定间隔节流。整集动辄上千分片，
       // 逐片 updateEntry（写库 + 全量查询 + setState）会让页面越下越卡，
@@ -155,12 +180,25 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
           // 内存聚合的产物留在内存里（不定时 revoke），用户发现浏览器没保存时
           // 可以再点一次「保存到设备」；fs 直写没有可重放的对象。
           if (!savedToDisk && target.savedUrl()) savedTargets.current.set(entry.id, target);
-          await updateEntry(entry.id, { status: 'completed', savedToDisk });
+          if (offlineTarget) {
+            await updateEntry(entry.id, {
+              status: 'completed',
+              savedToDisk,
+              offlineParts: offlineTarget.parts(),
+              offlineBytes: offlineTarget.bytes(),
+            });
+          } else {
+            await updateEntry(entry.id, { status: 'completed', savedToDisk });
+          }
+          // 只清 TS 断点分片；离线库的 MP4 产物分块必须保留供站内播放
           void clearDownloadChunks(entry.id);
+          void estimateStorage().then(setStorage);
           toast(
-            savedToDisk
-              ? `《${entry.title}》已保存到所选位置`
-              : `《${entry.title}》已生成，请在浏览器下载列表确认；没保存成功可点「保存到设备」`,
+            target.kind === 'offline'
+              ? `《${entry.title}》已存入离线库，断网也能在网站里播`
+              : savedToDisk
+                ? `《${entry.title}》已保存到所选位置`
+                : `《${entry.title}》已生成，请在浏览器下载列表确认；没保存成功可点「保存到设备」`,
             'success'
           );
         })
@@ -210,7 +248,32 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
         return;
       }
       void (async () => {
-        const format = detail.format ?? 'MP4';
+        const offline = detail.offline === true;
+        // 离线库去重：同一集已存好/正在下就不再重复入队，直接打开离线库
+        if (offline) {
+          const existing = (await db.downloads.toArray()).find(
+            (t) => t.offline && t.url === detail.url && t.title === detail.title
+          );
+          if (existing && existing.status === 'completed') {
+            toast(`《${detail.title}》已在离线库里`, 'info');
+            window.dispatchEvent(new CustomEvent(SHOW_MANAGER_EVENT));
+            return;
+          }
+          if (existing && existing.status !== 'error') {
+            toast(`《${detail.title}》正在下载中`, 'info');
+            window.dispatchEvent(new CustomEvent(SHOW_MANAGER_EVENT));
+            return;
+          }
+          if (existing) {
+            // 失败的同集任务复用记录重试，TS 断点分片还在，不必从零下
+            await updateEntry(existing.id, { status: 'waiting', pic: detail.pic ?? existing.pic });
+            scheduleNext();
+            toast(`《${detail.title}》已重新加入离线下载队列`, 'success');
+            return;
+          }
+          void requestPersistentStorage();
+        }
+        const format = offline ? 'MP4' : detail.format ?? 'MP4';
         const id = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const entry: DownloadTaskEntry = {
           id,
@@ -218,26 +281,33 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
           title: detail.title,
           format,
           status: 'waiting',
+          offline,
+          pic: detail.pic,
           finished: 0,
           total: 0,
           errorNum: 0,
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
-        // 用户手势内预选保存目标（FS Access 弹窗必须在手势内）
-        try {
-          const target = await pickSaveTarget(`${detail.title}.${format.toLowerCase()}`);
-          targets.current.setPending(id, target);
-        } catch (err) {
-          if (err instanceof Error && err.message.includes('取消')) {
-            toast('已取消下载', 'info');
-            return;
+        if (!offline) {
+          // 用户手势内预选保存目标（FS Access 弹窗必须在手势内）
+          try {
+            const target = await pickSaveTarget(`${detail.title}.${format.toLowerCase()}`);
+            targets.current.setPending(id, target);
+          } catch (err) {
+            if (err instanceof Error && err.message.includes('取消')) {
+              toast('已取消下载', 'info');
+              return;
+            }
           }
         }
         await db.downloads.put(entry);
         refresh();
         scheduleNext();
-        toast(`《${detail.title}》已加入下载队列`, 'success');
+        toast(
+          offline ? `《${detail.title}》已加入离线下载，下完断网也能播` : `《${detail.title}》已加入下载队列`,
+          'success'
+        );
       })();
     };
 
@@ -245,7 +315,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     return () => {
       window.removeEventListener(ADD_TASK_EVENT, onAdd);
     };
-  }, [refresh, scheduleNext, toast]);
+  }, [refresh, scheduleNext, toast, updateEntry]);
 
   // 抽屉打开时：刷新保存能力与任务列表，并启动排队中的任务
   useEffect(() => {
@@ -254,6 +324,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     setChunkCache(supportsChunkCache());
     // 顺带重读下载设置：多标签页下另一处改了开关也能同步过来
     setProxy(loadDownloadSettings().proxy);
+    void estimateStorage().then(setStorage);
     refresh();
     scheduleNext();
   }, [isOpen, refresh, scheduleNext]);
@@ -275,6 +346,13 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
       return;
     }
     if (entry.status === 'paused' || entry.status === 'waiting' || entry.status === 'error') {
+      if (entry.offline) {
+        // 离线库无保存位置要选，排队后由调度器直接启动（TS 断点分片续传）
+        if (running.current.has(entry.id)) return;
+        await updateEntry(entry.id, { status: 'waiting' });
+        scheduleNext();
+        return;
+      }
       // 恢复：需要用户手势内重选保存目标（浏览器限制）
       try {
         const target = await pickSaveTarget(`${entry.title}.${entry.format.toLowerCase()}`);
@@ -306,8 +384,38 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     toast(`已再次把《${entry.title}》交给浏览器保存，请在下载列表中确认`, 'info');
   };
 
+  /** 离线播放：拼分块 Blob 后交给原生 video（断网可用，进度本地记忆） */
+  const onPlayOffline = async (entry: DownloadTaskEntry) => {
+    try {
+      const url = await loadOfflineBlobUrl(entry.id, entry.offlineParts ?? 0);
+      setPlaying({ entry, url });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '离线内容打开失败', 'error');
+    }
+  };
+
+  /** 把离线库里的整集导出保存到设备文件（拼 Blob 后触发浏览器下载） */
+  const onExportOffline = async (entry: DownloadTaskEntry) => {
+    try {
+      const url = await loadOfflineBlobUrl(entry.id, entry.offlineParts ?? 0);
+      triggerBrowserDownload(url, `${entry.title}.mp4`);
+      // 浏览器接管下载需要时间，延迟 revoke 防刚发起就被掐掉
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast(`《${entry.title}》已交给浏览器保存，请在下载列表确认`, 'info');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '导出失败', 'error');
+    }
+  };
+
   /** Blob 随页面刷新丢失（内存产物不入库）：在手势内重选保存位置后整集重下 */
   const onRedownload = async (entry: DownloadTaskEntry) => {
+    if (entry.offline) {
+      if (!window.confirm(`重新下载《${entry.title}》？现有离线内容会被新下载覆盖。`)) return;
+      await updateEntry(entry.id, { status: 'waiting', finished: 0 });
+      scheduleNext();
+      toast(`《${entry.title}》已重新加入离线下载队列`, 'success');
+      return;
+    }
     try {
       const target = await pickSaveTarget(`${entry.title}.${entry.format.toLowerCase()}`);
       targets.current.setPending(entry.id, target);
@@ -336,16 +444,22 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
       releaseSavedBlob(pending);
       savedTargets.current.delete(entry.id);
     }
-    await clearDownloadChunks(entry.id);
+    await clearDownloadChunks(entry.id, { includeOffline: true });
+    try {
+      localStorage.removeItem(`libretv-offline-pos-${entry.id}`);
+    } catch { /* 忽略 */ }
     await db.downloads.delete(entry.id);
     refresh();
+    void estimateStorage().then(setStorage);
     // 终态（已完成/失败）删的是记录而非终止任务；fs 直写的文件在用户选定的位置，不受影响
     toast(
       pending
         ? `《${entry.title}》已删除记录，未确认保存的暂存内容同时丢弃`
-        : entry.status === 'completed' || entry.status === 'error'
-          ? `《${entry.title}》已删除下载记录`
-          : `《${entry.title}》已取消下载`,
+        : entry.offline && entry.status === 'completed'
+          ? `《${entry.title}》已从离线库删除`
+          : entry.status === 'completed' || entry.status === 'error'
+            ? `《${entry.title}》已删除下载记录`
+            : `《${entry.title}》已取消下载`,
       'info'
     );
   };
@@ -363,10 +477,15 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
    * 免得浏览器其实没保存、界面却报喜（issue #977）。
    */
   const entryLabel = (t: DownloadTaskEntry) =>
-    t.status === 'completed' && t.savedToDisk === false ? '已生成，待保存' : statusLabel[t.status];
+    t.offline && t.status === 'completed'
+      ? '已存入离线库'
+      : t.status === 'completed' && t.savedToDisk === false
+        ? '已生成，待保存'
+        : statusLabel[t.status];
 
   return (
-    <Drawer open={isOpen} onClose={onClose} title="下载管理" width="max-w-lg">
+    <>
+    <Drawer open={isOpen} onClose={onClose} title="离线库" width="max-w-lg">
       <div className="space-y-3">
         <div className="card p-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -379,27 +498,45 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
           <Switch checked={proxy} onChange={onToggleProxy} label="经服务器中转下载" />
         </div>
         <p className="text-xs text-faint">
-          保存能力：{capability === 'fs-access' ? '磁盘直写（边下边存）' : '内存聚合（完成后浏览器下载）'}
-          {capability === 'memory' && '，浏览器不回报是否已保存'}
-          {chunkCache ? ' · 支持断点续传' : ' · 当前环境无断点缓存（需 HTTPS 访问）'} ·
+          离线库内容存在本机浏览器里，断网打开网站就能播
+          {storage ? ` · 本站已用 ${formatBytes(storage.usage)} / 可用约 ${formatBytes(storage.quota)}` : ''}
+          {chunkCache ? ' · 支持断点续传' : ' · 当前环境无离线存储（需 HTTPS 访问）'} ·
           同时进行 {Math.min(running.current.size, MAX_CONCURRENT_DOWNLOADS)}/{MAX_CONCURRENT_DOWNLOADS} 个任务
+          {capability === 'fs-access' ? '' : ' · 导出到设备时浏览器不回报是否已保存'}
         </p>
         {tasks.length === 0 && (
           <div className="py-10 text-center text-sm text-faint">
-            暂无下载任务。在播放页点击「下载本集」开始。
+            离线库是空的。在播放页点击「离线下载」，下完就能断网看。
           </div>
         )}
         {tasks.map((t) => (
           <div key={t.id} className="card p-3 space-y-2">
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-sm text-content truncate">{t.title}</p>
-                <p className="text-xs text-faint">
-                  {t.format.toUpperCase()} · {entryLabel(t)}
-                  {t.status === 'downloading' && t.total > 0 ? ` · ${t.finished}/${t.total} 分片` : ''}
-                </p>
+              <div className="flex items-start gap-2.5 min-w-0">
+                {t.pic ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- 封面为源站外链，离线时加载不出自动隐藏
+                  <img
+                    src={t.pic}
+                    alt=""
+                    className="w-11 h-[60px] rounded-md object-cover shrink-0 bg-chip"
+                    loading="lazy"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                ) : null}
+                <div className="min-w-0">
+                  <p className="text-sm text-content truncate">{t.title}</p>
+                  <p className="text-xs text-faint">
+                    {t.offline ? '离线库' : t.format.toUpperCase()} · {entryLabel(t)}
+                    {t.offline && t.status === 'completed' && t.offlineBytes
+                      ? ` · ${formatBytes(t.offlineBytes)}`
+                      : ''}
+                    {t.status === 'downloading' && t.total > 0 ? ` · ${t.finished}/${t.total} 分片` : ''}
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
                 {t.status === 'downloading' && (
                   <button
                     type="button"
@@ -418,7 +555,32 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
                     继续
                   </button>
                 )}
-                {t.status === 'completed' && t.savedToDisk === false && savedTargets.current.has(t.id) && (
+                {t.offline && t.status === 'completed' && (
+                  <>
+                    <button
+                      type="button"
+                      className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium transition-colors"
+                      onClick={() => void onPlayOffline(t)}
+                    >
+                      离线播放
+                    </button>
+                    <button
+                      type="button"
+                      className="px-2 py-1 rounded bg-chip hover:bg-hover text-xs text-content transition-colors"
+                      onClick={() => void onExportOffline(t)}
+                    >
+                      保存到设备
+                    </button>
+                    <button
+                      type="button"
+                      className="px-2 py-1 rounded bg-chip hover:bg-hover text-xs text-content transition-colors"
+                      onClick={() => void onRedownload(t)}
+                    >
+                      重新下载
+                    </button>
+                  </>
+                )}
+                {!t.offline && t.status === 'completed' && t.savedToDisk === false && savedTargets.current.has(t.id) && (
                   <button
                     type="button"
                     className="px-2 py-1 rounded bg-chip hover:bg-hover text-xs text-content transition-colors"
@@ -427,7 +589,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
                     保存到设备
                   </button>
                 )}
-                {t.status === 'completed' && t.savedToDisk === false && !savedTargets.current.has(t.id) && (
+                {!t.offline && t.status === 'completed' && t.savedToDisk === false && !savedTargets.current.has(t.id) && (
                   <button
                     type="button"
                     className="px-2 py-1 rounded bg-chip hover:bg-hover text-xs text-content transition-colors"
@@ -446,7 +608,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
                 </button>
               </div>
             </div>
-            {t.status === 'completed' && t.savedToDisk === false && (
+            {!t.offline && t.status === 'completed' && t.savedToDisk === false && (
               <p className="text-xs text-faint">
                 {savedTargets.current.has(t.id)
                   ? '内存聚合无法确认浏览器是否真的保存：请到浏览器下载列表核对，没保存成功就再点「保存到设备」。'
@@ -465,6 +627,106 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
         ))}
       </div>
     </Drawer>
+    {playing && (
+      <OfflinePlayer
+        entry={playing.entry}
+        url={playing.url}
+        onClose={() => {
+          URL.revokeObjectURL(playing.url);
+          setPlaying(null);
+        }}
+      />
+    )}
+    </>
+  );
+}
+
+/**
+ * 离线播放器：原生 video + Blob URL，断网可用。
+ * 进度按任务存 localStorage，关掉重开续播；播完清进度。
+ */
+function OfflinePlayer({
+  entry,
+  url,
+  onClose,
+}: {
+  entry: DownloadTaskEntry;
+  url: string;
+  onClose: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const lastSaveRef = useRef(0);
+  const posKey = `libretv-offline-pos-${entry.id}`;
+
+  const savePos = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
+    try {
+      if (v.currentTime > 5 && v.currentTime < v.duration - 10) {
+        localStorage.setItem(posKey, String(Math.floor(v.currentTime)));
+      } else if (v.currentTime >= v.duration - 10) {
+        localStorage.removeItem(posKey);
+      }
+    } catch { /* 忽略 */ }
+  }, [posKey]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-[97] bg-black flex flex-col animate-fade-in" role="dialog" aria-modal="true" aria-label={`离线播放 ${entry.title}`}>
+      <div className="flex items-center gap-2 px-3 h-14 shrink-0 pt-[env(safe-area-inset-top)]">
+        <p className="text-sm text-white truncate flex-1">{entry.title}</p>
+        <span className="text-xs text-white/60 shrink-0">离线播放</span>
+        <button
+          type="button"
+          aria-label="关闭离线播放"
+          className="p-2 rounded-full bg-white/10 text-white shrink-0"
+          onClick={() => {
+            savePos();
+            onClose();
+          }}
+        >
+          <Icon name="close" className="w-5 h-5" />
+        </button>
+      </div>
+      <div className="flex-1 min-h-0 flex items-center justify-center pb-[env(safe-area-inset-bottom)]">
+        <video
+          ref={videoRef}
+          src={url}
+          controls
+          autoPlay
+          playsInline
+          className="w-full h-full max-h-full bg-black"
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            try {
+              const saved = Number(localStorage.getItem(posKey) || 0);
+              if (saved > 5 && Number.isFinite(v.duration) && saved < v.duration - 10) {
+                v.currentTime = saved;
+              }
+            } catch { /* 忽略 */ }
+          }}
+          onTimeUpdate={() => {
+            const now = Date.now();
+            if (now - lastSaveRef.current < 5000) return;
+            lastSaveRef.current = now;
+            savePos();
+          }}
+          onPause={savePos}
+          onEnded={() => {
+            try {
+              localStorage.removeItem(posKey);
+            } catch { /* 忽略 */ }
+          }}
+        />
+      </div>
+    </div>
   );
 }
 

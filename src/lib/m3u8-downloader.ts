@@ -76,13 +76,28 @@ export function supportsChunkCache(): boolean {
   return typeof caches !== 'undefined';
 }
 
-export async function clearDownloadChunks(taskId: string): Promise<void> {
+/**
+ * 清下载分片。默认只清 TS 断点分片（`<taskId>/<序号>`）——离线库任务完成后
+ * 要保留 `<taskId>/mp4/<n>` 产物分块供站内播放；删任务时传 includeOffline 全清。
+ */
+export async function clearDownloadChunks(
+  taskId: string,
+  opts?: { includeOffline?: boolean }
+): Promise<void> {
   try {
     if (typeof caches === 'undefined') return;
     const cache = await caches.open(DL_CACHE_NAME);
     const keys = await cache.keys();
     const prefix = `${DL_CHUNK_ORIGIN}/${encodeURIComponent(taskId)}/`;
-    await Promise.all(keys.filter((r) => r.url.startsWith(prefix)).map((r) => cache.delete(r)));
+    await Promise.all(
+      keys
+        .filter((r) => {
+          if (!r.url.startsWith(prefix)) return false;
+          if (opts?.includeOffline) return true;
+          return /^\d+$/.test(r.url.slice(prefix.length));
+        })
+        .map((r) => cache.delete(r))
+    );
   } catch { /* 忽略 */ }
 }
 

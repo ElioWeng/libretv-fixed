@@ -388,6 +388,9 @@ function WatchContent() {
                   // 多集才带集数后缀；单集影片（含电影）文件名就是纯标题
                   title: `${videoTitle}${episodes.length > 1 ? ` 第${currentIndex + 1}集` : ''}`,
                   format: 'MP4',
+                  // 存入站内离线库：下完断网打开网站就能播（导出到设备在离线库里）
+                  offline: true,
+                  pic: detailQuery.data?.videoInfo?.cover,
                 });
                 // 「已加入下载队列」由 DownloadManager 在真正入队后提示：
                 // 这里先提示的话，用户随后取消保存位置会出现「已加入→已取消」的矛盾
@@ -395,8 +398,8 @@ function WatchContent() {
             >
               {/* 手机上顶栏放不下完整按钮：只留图标，aria-label 保证可访问性 */}
               <Icon name="download" className="w-4 h-4 sm:hidden" />
-              <span className="hidden sm:inline">下载本集</span>
-              <span className="sr-only sm:hidden">下载本集</span>
+              <span className="hidden sm:inline">离线下载</span>
+              <span className="sr-only sm:hidden">离线下载</span>
             </button>
             <button className="btn-ghost btn-sm" onClick={() => setSwitchOpen(true)}>
               切换资源

@@ -69,6 +69,14 @@ export interface DownloadTaskEntry {
    * 按 undefined 处理——等同已完成，不再补判。
    */
   savedToDisk?: boolean;
+  /** 站内离线库任务：产物分块存 Cache Storage，断网可在站内直接播放 */
+  offline?: boolean;
+  /** 离线 MP4 分块数（completed 后写入，播放拼 Blob 用） */
+  offlineParts?: number;
+  /** 离线产物总字节（completed 后写入，列表展示占用） */
+  offlineBytes?: number;
+  /** 封面图（离线库列表展示；断网时图可能加载不出，纯装饰） */
+  pic?: string;
   finished: number;
   total: number;
   errorNum: number;
