@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
 import { useAppStore } from '@/lib/store';
@@ -132,6 +133,9 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
                 短剧
               </TypeButton>
             </div>
+            <Link href="/feed" className="px-3.5 py-1.5 rounded-md text-sm bg-accent text-on-accent">
+              刷短视频
+            </Link>
           </div>
         </div>
       )}
