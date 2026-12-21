@@ -308,6 +308,29 @@ body {
   to { opacity: 0.6; transform: translate(6vmin, 4vmin) scale(1.12); }
 }
 /* 微光粒子：升起 + 明灭 */
+.splash-glow-orange {
+  width: 70vw; height: 70vw; left: 38%; top: 52%;
+  background: radial-gradient(circle, rgba(240, 130, 50, 0.34), transparent 65%);
+  animation: splash-glow-drift 2.6s ease-in-out 240ms both;
+}
+.splash-glow-teal {
+  width: 60vw; height: 60vw; left: -18%; top: 58%;
+  background: radial-gradient(circle, rgba(30, 210, 175, 0.3), transparent 65%);
+  animation: splash-glow-drift 2.6s ease-in-out 80ms both reverse;
+}
+/* 巨幕光束：梯形光柱自顶打下，模糊柔边 + 缓慢摆动呼吸 */
+.splash-beam {
+  position: absolute; top: -6%; width: 17%; height: 88%;
+  clip-path: polygon(38% 0, 62% 0, 100% 100%, 0 100%);
+  filter: blur(14px); mix-blend-mode: screen; pointer-events: none;
+  transform-origin: 50% 0;
+  animation: splash-beam-sway 2.6s ease-in-out both;
+}
+@keyframes splash-beam-sway {
+  0% { opacity: 0; transform: rotate(-3.2deg) scaleY(0.82); }
+  35% { opacity: 1; }
+  100% { opacity: 0.92; transform: rotate(2.6deg) scaleY(1); }
+}
 .splash-particle {
   position: absolute;
   border-radius: 9999px;

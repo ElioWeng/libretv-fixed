@@ -37,8 +37,8 @@ export function SplashScreen() {
   const [phase, setPhase] = useState<'show' | 'leaving' | 'gone'>('show');
 
   useEffect(() => {
-    const leave = window.setTimeout(() => setPhase('leaving'), 1500);
-    const gone = window.setTimeout(() => setPhase('gone'), 2150);
+    const leave = window.setTimeout(() => setPhase('leaving'), 1900);
+    const gone = window.setTimeout(() => setPhase('gone'), 2600);
     return () => {
       window.clearTimeout(leave);
       window.clearTimeout(gone);
@@ -59,6 +59,16 @@ export function SplashScreen() {
       {/* 极光光晕：蓝/粉两团柔光缓慢漂移呼吸 */}
       <div className="splash-glow splash-glow-blue" />
       <div className="splash-glow splash-glow-pink" />
+      <div className="splash-glow splash-glow-orange" />
+      <div className="splash-glow splash-glow-teal" />
+      {/* 巨幕光束（Ma 2026-12-22 选 R）：五色光束自上打下、缓慢摆动 */}
+      {['#ffbe5a', '#78dcff', '#ff6ebe', '#96ffbe', '#be96ff'].map((c, i) => (
+        <span
+          key={c}
+          className="splash-beam"
+          style={{ left: `${8 + i * 19}%`, background: `linear-gradient(to bottom, ${c}59, ${c}14 55%, transparent 82%)`, animationDelay: `${i * 140}ms` } as CSSProperties}
+        />
+      ))}
       {/* 微光粒子 */}
       {PARTICLES.map((p, i) => (
         <span
