@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
 import { useAppStore } from '@/lib/store';
@@ -145,9 +144,6 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
               <TypeButton active={type === 'doc'} onClick={() => switchType('doc')}>
                 纪录片
               </TypeButton>
-              <Link href="/live" className="px-3.5 py-1.5 rounded-md text-sm text-muted hover:text-content whitespace-nowrap">
-                直播
-              </Link>
             </div>
           </div>
         </div>

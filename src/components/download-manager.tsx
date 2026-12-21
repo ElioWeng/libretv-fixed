@@ -562,7 +562,8 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
                 {t.pic ? (
                   // eslint-disable-next-line @next/next/no-img-element -- 封面为源站外链，离线时加载不出自动隐藏
                   <img
-                    src={t.pic}
+                    src={t.pic.replace(/^http:/i, 'https:')}
+                    referrerPolicy="no-referrer"
                     alt=""
                     className="w-11 h-[60px] rounded-md object-cover shrink-0 bg-chip"
                     loading="lazy"

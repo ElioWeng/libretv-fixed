@@ -60,10 +60,12 @@ export function buildImageUrl(
  * - custom 模式为单一地址：模板错误应显式暴露，不被静默回退掩盖。
  */
 export function buildImageCandidates(
-  url: string | undefined,
+  rawUrl: string | undefined,
   mode: 'direct' | 'proxy' | 'custom',
   customTemplate: string
 ): string[] {
+  // http 图在 https 站点会被混合内容拦截，先升 https，失败再走代理候选
+  const url = rawUrl?.replace(/^http:\/\//i, 'https://');
   const built = buildImageUrl(url, mode, customTemplate);
   if (!built || !url) return [];
   const mirrors = url.includes('doubanio.com')

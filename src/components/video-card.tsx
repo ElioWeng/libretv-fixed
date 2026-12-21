@@ -413,6 +413,12 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
   const [imgFailed, setImgFailed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   useEffect(() => { setImgFailed(false); setImgLoaded(false); }, [item.cover]);
+  // 封面 10 秒没加载出来就切玻璃占位，不留黑框（Ma 2026-12-21 真机大面积黑框）
+  useEffect(() => {
+    if (!item.cover || imgLoaded || imgFailed) return;
+    const t = setTimeout(() => setImgFailed(true), 10000);
+    return () => clearTimeout(t);
+  }, [item.cover, imgLoaded, imgFailed]);
 
   return (
     <div
@@ -438,7 +444,7 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
               mode={imageProxyMode}
               customProxy={customImageProxy}
               alt={item.title}
-              className={cn('w-full h-full object-cover transition-opacity duration-300', imgLoaded ? 'opacity-100' : 'opacity-0')}
+              className="absolute inset-0 w-full h-full object-cover"
               onExhausted={() => setImgFailed(true)}
               onLoad={() => setImgLoaded(true)}
             />
