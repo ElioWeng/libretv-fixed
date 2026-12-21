@@ -40,7 +40,7 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
   const custom = categories.length > 0;
   const first = categories[0];
   const [activeId, setActiveId] = useState<string | null>(first?.id ?? null);
-  const [type, setType] = useState<'movie' | 'tv'>(first?.type ?? 'movie');
+  const [type, setType] = useState<'movie' | 'tv' | 'short'>(first?.type ?? 'movie');
   const [tag, setTag] = useState(first?.tag ?? '热门');
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
@@ -61,14 +61,37 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
   const query = useInfiniteQuery({
     queryKey: ['douban-scroll', type, tag, RECOMMEND_PAGE_SIZE],
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => api.douban(type, tag, pageParam, RECOMMEND_PAGE_SIZE, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.douban(type === 'short' ? 'tv' : type, tag, pageParam, RECOMMEND_PAGE_SIZE, signal),
     getNextPageParam: (last, pages, offset) => nextRecommendationOffset(last, pages, offset),
     retry: false,
+    enabled: type !== 'short',
   });
+
+  // 短剧专区：厂长+如意短剧分类最新列表，不用搜就能逛（Ma 2026-12-21 定）
+  const shortQuery = useInfiniteQuery({
+    queryKey: ['short-drama'],
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }) => api.shortDrama(pageParam, signal),
+    getNextPageParam: (last, pages) => (last.hasNext ? pages.length + 1 : undefined),
+    retry: false,
+    enabled: type === 'short',
+  });
+  const shortItems = useMemo(() => {
+    const seen = new Set<string>();
+    return (shortQuery.data?.pages ?? []).flatMap((p) => p.items).filter((i) => {
+      if (seen.has(i.title)) return false;
+      seen.add(i.title);
+      return true;
+    });
+  }, [shortQuery.data]);
+  const shortTotal = shortQuery.data?.pages[0]?.total ?? 0;
 
   const tags = type === 'movie' ? MOVIE_TAGS : TV_TAGS;
   const items = useMemo(() => mergeRecommendationPages(query.data?.pages ?? []), [query.data]);
-  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query;
+  const displayItems = type === 'short' ? shortItems : items;
+  const activeQuery = type === 'short' ? shortQuery : query;
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = activeQuery;
 
   useEffect(() => {
     const target = loadMoreRef.current;
@@ -80,7 +103,7 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
     return () => observer.disconnect();
   }, [hasNextPage, isFetching, isFetchNextPageError, fetchNextPage, type, tag]);
 
-  const switchType = (t: 'movie' | 'tv') => {
+  const switchType = (t: 'movie' | 'tv' | 'short') => {
     if (t === type) return;
     setType(t);
     setTag('热门');
@@ -105,12 +128,19 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
               <TypeButton active={type === 'tv'} onClick={() => switchType('tv')}>
                 剧集
               </TypeButton>
+              <TypeButton active={type === 'short'} onClick={() => switchType('short')}>
+                短剧
+              </TypeButton>
             </div>
           </div>
         </div>
       )}
 
-      {custom ? (
+      {type === 'short' ? (
+        <p className="text-xs text-faint mb-4">
+          短剧专区 · 最新更新{shortTotal > 0 ? ` · 共约 ${shortTotal.toLocaleString()} 部` : ''}，点开即可播放
+        </p>
+      ) : custom ? (
         <div className="flex flex-wrap gap-1.5 mb-4">
           {categories.map((c) => (
             <button
@@ -142,35 +172,35 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
         </div>
       )}
 
-      {query.isError && items.length === 0 ? (
+      {activeQuery.isError && displayItems.length === 0 ? (
         <div className="text-center text-sm text-faint py-8">
-          <p>推荐内容加载失败</p>
-          <button className="btn-ghost btn-sm mt-2" onClick={() => void query.refetch()}>重试</button>
+          <p>{type === 'short' ? '短剧列表加载失败' : '推荐内容加载失败'}</p>
+          <button className="btn-ghost btn-sm mt-2" onClick={() => void activeQuery.refetch()}>重试</button>
         </div>
-      ) : query.isLoading ? (
+      ) : activeQuery.isLoading ? (
         <GridSkeleton />
-      ) : items.length === 0 ? (
+      ) : displayItems.length === 0 ? (
         <p className="text-center text-sm text-faint py-8">该分类暂无推荐内容</p>
       ) : (
         <div data-recommendation-grid className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
-          {items.map((item, i) => (
+          {displayItems.map((item, i) => (
             <DoubanCard key={item.id} item={item} index={i} onClick={() => onPick(item.title)} />
           ))}
         </div>
       )}
-      {items.length > 0 && (
+      {displayItems.length > 0 && (
         <div ref={loadMoreRef} data-recommendation-more className="text-center text-sm text-muted py-6">
-          {query.isFetchingNextPage ? (
-            <p role="status">正在加载更多推荐...</p>
-          ) : query.isFetchNextPageError ? (
+          {activeQuery.isFetchingNextPage ? (
+            <p role="status">正在加载更多...</p>
+          ) : activeQuery.isFetchNextPageError ? (
             <div role="status">
               <p>加载更多失败，已加载内容仍可浏览</p>
-              <button className="btn-ghost btn-sm mt-2" onClick={() => void query.fetchNextPage({ cancelRefetch: false })}>重试加载更多</button>
+              <button className="btn-ghost btn-sm mt-2" onClick={() => void activeQuery.fetchNextPage({ cancelRefetch: false })}>重试加载更多</button>
             </div>
-          ) : query.hasNextPage ? (
-            <button className="btn-ghost btn-sm" onClick={() => void query.fetchNextPage({ cancelRefetch: false })}>加载更多</button>
+          ) : activeQuery.hasNextPage ? (
+            <button className="btn-ghost btn-sm" onClick={() => void activeQuery.fetchNextPage({ cancelRefetch: false })}>加载更多</button>
           ) : (
-            <p role="status">已显示全部 {items.length} 部推荐</p>
+            <p role="status">已显示全部 {displayItems.length} 部</p>
           )}
         </div>
       )}

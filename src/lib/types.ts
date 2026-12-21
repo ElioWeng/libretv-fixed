@@ -50,6 +50,8 @@ export interface DoubanItem {
   title: string;
   cover: string;
   rating?: string;
+  /** 角标文案（如短剧「已完结」），与 rating 二选一展示 */
+  badge?: string;
   isTv?: boolean;
 }
 

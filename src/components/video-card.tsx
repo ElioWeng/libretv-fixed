@@ -407,7 +407,7 @@ export function VideoCard({ item, onClick }: { item: SearchResultItem; onClick: 
 }
 
 /** 豆瓣推荐卡片（无来源徽章，点击直接搜索） */
-export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string; cover: string; rating?: string }; onClick: () => void; index?: number }) {
+export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string; cover: string; rating?: string; badge?: string }; onClick: () => void; index?: number }) {
   const imageProxyMode = useAppStore((s) => s.imageProxyMode);
   const customImageProxy = useAppStore((s) => s.customImageProxy);
   const [imgFailed, setImgFailed] = useState(false);
@@ -445,7 +445,11 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
             </svg>
           </div>
         )}
-        {item.rating && (
+        {item.badge ? (
+          <span className={cn('absolute top-1.5 right-1.5 tag bg-black/70 text-white/90 font-medium')}>
+            {item.badge}
+          </span>
+        ) : item.rating && (
           <span className={cn('absolute top-1.5 right-1.5 tag bg-black/70 text-rating font-medium')}>
             ★ {item.rating}
           </span>
