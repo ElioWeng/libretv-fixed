@@ -84,6 +84,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     posKey: string;
     badge: string;
     revoke: boolean;
+    fallbackUrl?: string;
     onEnded?: () => void;
   } | null>(null);
   const running = useRef(new Map<string, RunningHandle>());
@@ -414,6 +415,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
     setPlaying({
       title: item.title,
       url: spaceStreamUrl(item.url),
+      fallbackUrl: item.url,
       posKey: `libretv-space-pos-${item.pathname}`,
       badge: '云端空间 · 看完自动删',
       revoke: false,
@@ -677,6 +679,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
         url={playing.url}
         posKey={playing.posKey}
         badge={playing.badge}
+        fallbackUrl={playing.fallbackUrl}
         onEnded={playing.onEnded}
         onClose={() => {
           if (playing.revoke) URL.revokeObjectURL(playing.url);
@@ -695,6 +698,7 @@ export function DownloadManager({ isOpen, onClose }: { isOpen: boolean; onClose:
 function OfflinePlayer({
   title,
   url,
+  fallbackUrl,
   posKey,
   badge,
   onEnded,
@@ -702,11 +706,16 @@ function OfflinePlayer({
 }: {
   title: string;
   url: string;
+  /** 中转播放失败时回退的直链（开加速器时可用） */
+  fallbackUrl?: string;
   posKey: string;
   badge: string;
   onEnded?: () => void;
   onClose: () => void;
 }) {
+  const [src, setSrc] = useState(url);
+  const [loadError, setLoadError] = useState(false);
+  const [ready, setReady] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSaveRef = useRef(0);
   const hideTimerRef = useRef<number | null>(null);
@@ -821,11 +830,22 @@ function OfflinePlayer({
       <div className="relative flex-1 min-h-0 pb-[env(safe-area-inset-bottom)]">
         <video
           ref={videoRef}
-          src={url}
+          src={src}
           autoPlay
+          preload="auto"
           playsInline
           className={`absolute inset-0 w-full h-full bg-black ${fillNow ? 'object-cover' : 'object-contain'}`}
           onClick={() => { if (showUi) setShowUi(false); else pokeUi(); }}
+          onCanPlay={() => setReady(true)}
+          onError={() => {
+            // 中转失败自动换直链再试（Ma 2026-12-21 真机黑屏无提示）
+            if (fallbackUrl && src !== fallbackUrl) {
+              setSrc(fallbackUrl);
+            } else {
+              setLoadError(true);
+              setShowUi(true);
+            }
+          }}
           onPlay={() => { setPlaying(true); pokeUi(); }}
           onPause={() => { setPlaying(false); setShowUi(true); savePos(); }}
           onLoadedMetadata={(e) => {
@@ -852,6 +872,24 @@ function OfflinePlayer({
             onEnded?.();
           }}
         />
+        {!ready && !loadError && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <p className="text-sm text-white/70">正在加载视频…</p>
+          </div>
+        )}
+        {loadError && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+            <p className="text-sm text-white">视频加载失败</p>
+            <p className="text-xs text-white/60">可能是网络或登录状态问题，关掉重开网站再试；还不行把这句话截图发我</p>
+            <button
+              type="button"
+              className="px-4 py-2 rounded-full bg-accent text-white text-sm"
+              onClick={() => { setLoadError(false); setReady(false); setSrc(url); videoRef.current?.load(); }}
+            >
+              重新加载
+            </button>
+          </div>
+        )}
         {/* 中间按钮：快退10秒 / 播放暂停 / 快进10秒，3秒不动自动隐藏 */}
         <div className={`absolute inset-0 flex items-center justify-center gap-10 transition-opacity duration-300 ${uiCls}`}>
           <button type="button" aria-label="快退10秒" className="p-3 rounded-full bg-black/40 text-white text-sm font-medium" onClick={() => seekBy(-10)}>
