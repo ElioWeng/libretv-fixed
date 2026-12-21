@@ -41,7 +41,9 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
   const custom = categories.length > 0;
   const first = categories[0];
   const [activeId, setActiveId] = useState<string | null>(first?.id ?? null);
-  const [type, setType] = useState<'movie' | 'tv' | 'short'>(first?.type ?? 'movie');
+  const [type, setType] = useState<'movie' | 'tv' | 'short' | 'anime' | 'variety' | 'doc'>(first?.type ?? 'movie');
+  const [shortGenre, setShortGenre] = useState('');
+  const [shortStatus, setShortStatus] = useState('最新');
   const [tag, setTag] = useState(first?.tag ?? '热门');
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
@@ -63,20 +65,22 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
     queryKey: ['douban-scroll', type, tag, RECOMMEND_PAGE_SIZE],
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) =>
-      api.douban(type === 'short' ? 'tv' : type, tag, pageParam, RECOMMEND_PAGE_SIZE, signal),
+      api.douban(type === 'movie' || type === 'tv' ? type : 'tv', tag, pageParam, RECOMMEND_PAGE_SIZE, signal),
     getNextPageParam: (last, pages, offset) => nextRecommendationOffset(last, pages, offset),
     retry: false,
-    enabled: type !== 'short',
+    enabled: type === 'movie' || type === 'tv',
   });
 
-  // 短剧专区：厂长+如意短剧分类最新列表，不用搜就能逛（Ma 2026-12-21 定）
+  // 分类浏览：短剧/动漫/综艺/纪录片，厂长+如意聚合（Ma 2026-12-21 定）
+  const browseCat = type === 'short' || type === 'anime' || type === 'variety' || type === 'doc' ? type : null;
   const shortQuery = useInfiniteQuery({
-    queryKey: ['short-drama'],
+    queryKey: ['browse', browseCat, shortGenre, shortStatus],
     initialPageParam: 1,
-    queryFn: ({ pageParam, signal }) => api.shortDrama(pageParam, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.browse(browseCat ?? 'short', pageParam, type === 'short' ? shortGenre || undefined : undefined, type === 'short' ? shortStatus : undefined, signal),
     getNextPageParam: (last, pages) => (last.hasNext ? pages.length + 1 : undefined),
     retry: false,
-    enabled: type === 'short',
+    enabled: browseCat !== null,
   });
   const shortItems = useMemo(() => {
     const seen = new Set<string>();
@@ -90,8 +94,8 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
 
   const tags = type === 'movie' ? MOVIE_TAGS : TV_TAGS;
   const items = useMemo(() => mergeRecommendationPages(query.data?.pages ?? []), [query.data]);
-  const displayItems = type === 'short' ? shortItems : items;
-  const activeQuery = type === 'short' ? shortQuery : query;
+  const displayItems = browseCat ? shortItems : items;
+  const activeQuery = browseCat ? shortQuery : query;
   const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = activeQuery;
 
   useEffect(() => {
@@ -104,7 +108,7 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
     return () => observer.disconnect();
   }, [hasNextPage, isFetching, isFetchNextPageError, fetchNextPage, type, tag]);
 
-  const switchType = (t: 'movie' | 'tv' | 'short') => {
+  const switchType = (t: 'movie' | 'tv' | 'short' | 'anime' | 'variety' | 'doc') => {
     if (t === type) return;
     setType(t);
     setTag('热门');
@@ -121,8 +125,8 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
     <section aria-label="影视推荐" className="animate-glass-in glass-in-d4">
       {!custom && (
         <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <div className="flex bg-chip rounded-lg p-0.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex bg-chip rounded-lg p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x overscroll-x-contain">
               <TypeButton active={type === 'movie'} onClick={() => switchType('movie')}>
                 电影
               </TypeButton>
@@ -132,18 +136,44 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
               <TypeButton active={type === 'short'} onClick={() => switchType('short')}>
                 短剧
               </TypeButton>
+              <TypeButton active={type === 'anime'} onClick={() => switchType('anime')}>
+                动漫
+              </TypeButton>
+              <TypeButton active={type === 'variety'} onClick={() => switchType('variety')}>
+                综艺
+              </TypeButton>
+              <TypeButton active={type === 'doc'} onClick={() => switchType('doc')}>
+                纪录片
+              </TypeButton>
+              <Link href="/live" className="px-3.5 py-1.5 rounded-md text-sm text-muted hover:text-content whitespace-nowrap">
+                直播
+              </Link>
             </div>
-            <Link href="/feed" className="px-3.5 py-1.5 rounded-md text-sm bg-accent text-on-accent">
-              刷短视频
-            </Link>
           </div>
         </div>
       )}
 
-      {type === 'short' ? (
-        <p className="text-xs text-faint mb-4">
-          短剧专区 · 最新更新{shortTotal > 0 ? ` · 共约 ${shortTotal.toLocaleString()} 部` : ''}，点开即可播放
-        </p>
+      {browseCat ? (
+        <div className="mb-4 space-y-2">
+          <p className="text-xs text-faint">
+            {{ short: '短剧专区', anime: '动漫', variety: '综艺', doc: '纪录片' }[browseCat]} · 最新更新{shortTotal > 0 ? ` · 共约 ${shortTotal.toLocaleString()} 部` : ''}，点开即可播放
+          </p>
+          {type === 'short' && (
+            <>
+              <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x overscroll-x-contain">
+                {['热门', '最新', '已完结', '连载中'].map((st) => (
+                  <ChipButton key={st} active={shortStatus === st} onClick={() => setShortStatus(st)}>{st}</ChipButton>
+                ))}
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x overscroll-x-contain">
+                <ChipButton active={shortGenre === ''} onClick={() => setShortGenre('')}>全部题材</ChipButton>
+                {['甜宠', '逆袭', '古装', '都市', '悬疑', '重生'].map((g) => (
+                  <ChipButton key={g} active={shortGenre === g} onClick={() => setShortGenre(g)}>{g}</ChipButton>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
       ) : custom ? (
         <div className="flex flex-wrap gap-1.5 mb-4">
           {categories.map((c) => (
@@ -160,12 +190,12 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
           ))}
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1.5 mb-4">
+        <div className="flex gap-1.5 mb-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x overscroll-x-contain pb-0.5">
           {tags.map((t) => (
             <button
               key={t}
               className={cn(
-                'px-2.5 py-1 rounded-full text-xs transition-colors',
+                'px-2.5 py-1 rounded-full text-xs transition-colors whitespace-nowrap shrink-0',
                 t === tag ? 'bg-accent text-on-accent' : 'bg-chip text-muted hover:text-content hover:bg-hover'
               )}
               onClick={() => setTag(t)}
@@ -178,7 +208,7 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
 
       {activeQuery.isError && displayItems.length === 0 ? (
         <div className="text-center text-sm text-faint py-8">
-          <p>{type === 'short' ? '短剧列表加载失败' : '推荐内容加载失败'}</p>
+          <p>{browseCat ? '列表加载失败' : '推荐内容加载失败'}</p>
           <button className="btn-ghost btn-sm mt-2" onClick={() => void activeQuery.refetch()}>重试</button>
         </div>
       ) : activeQuery.isLoading ? (
@@ -318,7 +348,7 @@ function ChipButton({ active, onClick, children }: { active: boolean; onClick: (
   return (
     <button
       className={cn(
-        'px-2.5 py-1 rounded-full text-xs transition-colors',
+        'px-2.5 py-1 rounded-full text-xs transition-colors whitespace-nowrap shrink-0',
         active ? 'bg-accent text-on-accent' : 'bg-chip text-muted hover:text-content hover:bg-hover'
       )}
       onClick={onClick}
@@ -331,7 +361,7 @@ function ChipButton({ active, onClick, children }: { active: boolean; onClick: (
 function TypeButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
-      className={cn('px-3.5 py-1.5 rounded-md text-sm transition-colors', active ? 'bg-accent text-on-accent' : 'text-muted hover:text-content')}
+      className={cn('px-3.5 py-1.5 rounded-md text-sm transition-colors whitespace-nowrap shrink-0', active ? 'bg-accent text-on-accent' : 'text-muted hover:text-content')}
       onClick={onClick}
       aria-pressed={active}
     >

@@ -2,7 +2,7 @@
 // 策略：API/代理/视频流 network-only；导航 network-first（仅缓存首页作应用壳）；
 // /_next/static/ cache-first；manifest/图标 stale-while-revalidate。
 // 改动本文件时必须递增 SW_VERSION，否则旧缓存不会清理。
-const SW_VERSION = "libretv-sw-v20";
+const SW_VERSION = "libretv-sw-v21";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const PAGE_CACHE = `${SW_VERSION}-pages`;
 const ASSET_CACHE = `${SW_VERSION}-assets`;

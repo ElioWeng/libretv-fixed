@@ -411,7 +411,8 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
   const imageProxyMode = useAppStore((s) => s.imageProxyMode);
   const customImageProxy = useAppStore((s) => s.customImageProxy);
   const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => setImgFailed(false), [item.cover]);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  useEffect(() => { setImgFailed(false); setImgLoaded(false); }, [item.cover]);
 
   return (
     <div
@@ -428,21 +429,25 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
         }
       }}
     >
-      <div className="relative aspect-[2/3] bg-chip">
+      <div className="relative aspect-[2/3] overflow-hidden bg-gradient-to-br from-chip via-hover to-chip">
         {item.cover && !imgFailed ? (
-          <SmartImage
-            url={item.cover}
-            mode={imageProxyMode}
-            customProxy={customImageProxy}
-            alt={item.title}
-            className="w-full h-full object-cover"
-            onExhausted={() => setImgFailed(true)}
-          />
+          <>
+            {!imgLoaded && <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-white/5 via-white/10 to-transparent" aria-hidden />}
+            <SmartImage
+              url={item.cover}
+              mode={imageProxyMode}
+              customProxy={customImageProxy}
+              alt={item.title}
+              className={cn('w-full h-full object-cover transition-opacity duration-300', imgLoaded ? 'opacity-100' : 'opacity-0')}
+              onExhausted={() => setImgFailed(true)}
+              onLoad={() => setImgLoaded(true)}
+            />
+          </>
         ) : (
-          <div className="w-full h-full flex items-center justify-center bg-chip">
-            <svg className="w-8 h-8 text-faint" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 4v16m10-16v16M3 6a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm8 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6z" />
-            </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-2 text-center bg-gradient-to-br from-accent/25 via-chip to-chip backdrop-blur-sm">
+            <span className="text-2xl font-semibold text-content/80">{item.title.slice(0, 1) || '影'}</span>
+            <span className="text-[11px] leading-snug text-muted line-clamp-3">{item.title}</span>
+            {item.badge && <span className="tag bg-black/40 text-white/80">{item.badge}</span>}
           </div>
         )}
         {item.badge ? (

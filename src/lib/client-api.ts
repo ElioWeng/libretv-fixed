@@ -205,9 +205,13 @@ export const api = {
     return request<DoubanResponse>(`/api/douban?${sp.toString()}`, { signal });
   },
 
-  /** 短剧专区：厂长+如意短剧分类最新列表合并分页 */
-  shortDrama: (pg: number, signal?: AbortSignal) =>
-    request<{ items: DoubanItem[]; total: number; hasNext: boolean }>(`/api/short-drama?pg=${pg}`, { signal }),
+  /** 首页分类浏览：短剧/动漫/综艺/纪录片，厂长+如意聚合分页 */
+  browse: (cat: string, pg: number, genre?: string, status?: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ cat, pg: String(pg) });
+    if (genre) sp.set('genre', genre);
+    if (status) sp.set('status', status);
+    return request<{ items: DoubanItem[]; total: number; hasNext: boolean }>(`/api/browse?${sp.toString()}`, { signal });
+  },
 
   /** Bangumi 每日放送（免 key），首页推荐的另一数据源 */
   bangumiCalendar: (signal?: AbortSignal) => request<BangumiCalendarResponse>('/api/bangumi/calendar', { signal }),
