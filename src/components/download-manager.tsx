@@ -716,6 +716,12 @@ function OfflinePlayer({
   const [src, setSrc] = useState(url);
   const [loadError, setLoadError] = useState(false);
   const [ready, setReady] = useState(false);
+  // 一直加载不出错也不出画面时，15 秒自动换直链（中转挂死兜底）
+  useEffect(() => {
+    if (ready || loadError || !fallbackUrl || src === fallbackUrl) return;
+    const t = setTimeout(() => setSrc(fallbackUrl), 15000);
+    return () => clearTimeout(t);
+  }, [ready, loadError, fallbackUrl, src]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSaveRef = useRef(0);
   const hideTimerRef = useRef<number | null>(null);
