@@ -212,7 +212,7 @@ function HomeContent() {
           )}
           {urlQuery && <h1 className="sr-only">LibreTV 视频搜索</h1>}
           {/* 定位容器比胶囊宽一圈：浮层按它的宽度对齐，接缝处不会与胶囊边框错位 1px */}
-          <div ref={searchHistory.containerRef} className="relative z-50 w-full max-w-2xl animate-glass-in glass-in-d2">
+          <div ref={searchHistory.containerRef} className="relative z-30 w-full max-w-2xl animate-glass-in glass-in-d2">
             <form
               className="w-full"
               onSubmit={(e) => {
