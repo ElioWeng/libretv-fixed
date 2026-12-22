@@ -413,10 +413,10 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
   const [imgFailed, setImgFailed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   useEffect(() => { setImgFailed(false); setImgLoaded(false); }, [item.cover]);
-  // 封面 10 秒没加载出来就切玻璃占位，不留黑框（Ma 2026-12-21 真机大面积黑框）
+  // 封面 30 秒没加载出来就切玻璃占位，不留黑框（Ma 2026-12-21 真机大面积黑框）
   useEffect(() => {
     if (!item.cover || imgLoaded || imgFailed) return;
-    const t = setTimeout(() => setImgFailed(true), 10000);
+    const t = setTimeout(() => setImgFailed(true), 30000);
     return () => clearTimeout(t);
   }, [item.cover, imgLoaded, imgFailed]);
 

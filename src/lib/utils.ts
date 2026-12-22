@@ -74,6 +74,10 @@ export function buildImageCandidates(
         url.replace(/img\d+\.doubanio\.com/g, 'img.doubanio.cmliussss.com'),
       ]
     : [];
+  // 豆瓣图床防盗链（直连 418），无论模式都先走本站代理（带 Referer 伪装）
+  if (url.includes('doubanio.com')) {
+    return [...new Set([`/api/proxy?url=${encodeURIComponent(url)}`, ...mirrors, url])];
+  }
   if (mode === 'proxy') {
     return [...new Set([built, ...mirrors, url])];
   }
