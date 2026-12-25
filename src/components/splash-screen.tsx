@@ -37,6 +37,11 @@ export function SplashScreen() {
   const [phase, setPhase] = useState<'show' | 'leaving' | 'gone'>('show');
 
   useEffect(() => {
+    // 同一会话只播一次：搜索等场景页面被系统重载时不再重播开屏（Ma 2026-12-25 报一搜索就重新进）
+    try {
+      if (sessionStorage.getItem('libretv-splash-played')) { setPhase('gone'); return; }
+      sessionStorage.setItem('libretv-splash-played', '1');
+    } catch { /* 隐私模式忽略 */ }
     const leave = window.setTimeout(() => setPhase('leaving'), 1900);
     const gone = window.setTimeout(() => setPhase('gone'), 2600);
     return () => {

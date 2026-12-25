@@ -23,7 +23,7 @@ import { ContinueWatching } from '@/components/continue-watching';
  * 搜索状态由 React Query 管理，失败源在结果区顶部以非阻塞方式展示。
  */
 /** 搜索结果分批渲染的批大小：一次挂载上千张卡片会明显掉帧 */
-const RESULT_PAGE_SIZE = 60;
+const RESULT_PAGE_SIZE = 30; // iPhone 一次渲染 60 张卡易被系统回收重载，降到 30
 
 export default function HomePage() {
   return (
