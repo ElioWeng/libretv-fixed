@@ -13,6 +13,8 @@ export type BrowseCategory = 'short' | 'anime' | 'variety' | 'doc';
 const SOURCES = {
   changzhang: 'https://api.changzhang.tv/api.php/provide/vod/',
   ruyi: 'https://cj.rycjapi.com/api.php/provide/vod',
+  // 金鹰短剧约 3.95 万部（2026-12-25 实测），父分类为空、子分类 40-46 有货（47 擦边不加）
+  jinying: 'https://jinyingzy.com/api.php/provide/vod',
 } as const;
 type SourceKey = keyof typeof SOURCES;
 
@@ -20,6 +22,13 @@ const CATEGORY_TYPES: Record<BrowseCategory, { source: SourceKey; typeId: number
   short: [
     { source: 'changzhang', typeId: 5 },
     { source: 'ruyi', typeId: 46 },
+    { source: 'jinying', typeId: 40 },
+    { source: 'jinying', typeId: 41 },
+    { source: 'jinying', typeId: 42 },
+    { source: 'jinying', typeId: 43 },
+    { source: 'jinying', typeId: 44 },
+    { source: 'jinying', typeId: 45 },
+    { source: 'jinying', typeId: 46 },
   ],
   anime: [
     { source: 'changzhang', typeId: 4 },
