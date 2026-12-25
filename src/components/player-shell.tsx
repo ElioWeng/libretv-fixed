@@ -236,6 +236,9 @@ export function PlayerShell({
   const lastSampleRef = useRef(0);
   // 跳过按钮提示；用 ref 比较，避免 timeupdate 每 250ms 触发重渲染
   const [skipPrompt, setSkipPrompt] = useState<ResolvedSegment | null>(null);
+  // 通用「跳过片头」按钮（Ma 2026-12-25）：未标记片头的剧，开头 170 秒内右下角显示，点一下 +85 秒
+  const [showIntroSkip, setShowIntroSkip] = useState(false);
+  const showIntroSkipRef = useRef(false);
   const skipPromptRef = useRef<ResolvedSegment | null>(null);
   // 刚跳过的片段：给一个撤销窗口，误标导致跳掉正片时不必手动拖回去
   const [undoSkip, setUndoSkip] = useState<{ from: number; segment: ResolvedSegment } | null>(null);
@@ -918,6 +921,11 @@ export function PlayerShell({
       const prompt =
         active && !handledSegmentsRef.current.has(segmentKey(active)) ? active : null;
       updateSkipPrompt(prompt);
+      const intro = !prompt && current > 3 && current < 170 && art.duration > 600;
+      if (intro !== showIntroSkipRef.current) {
+        showIntroSkipRef.current = intro;
+        setShowIntroSkip(intro);
+      }
     });
     art.on('video:seeked', () => {
       ensurePrefetch(currentMediaUrlRef.current, art.currentTime);
@@ -930,6 +938,11 @@ export function PlayerShell({
       const prompt =
         active && !handledSegmentsRef.current.has(segmentKey(active)) ? active : null;
       updateSkipPrompt(prompt);
+      const intro = !prompt && current > 3 && current < 170 && art.duration > 600;
+      if (intro !== showIntroSkipRef.current) {
+        showIntroSkipRef.current = intro;
+        setShowIntroSkip(intro);
+      }
     });
     art.on('video:pause', () => {
       // 跳过片尾会主动 pause：此时已按「看完」处理，不能再把片尾位置写回进度
@@ -1417,6 +1430,22 @@ export function PlayerShell({
             : skipPrompt.type === 'opening'
               ? '跳过片头'
               : '跳过中段'}
+        </button>
+      )}
+      {!error && showIntroSkip && !skipPrompt && (
+        <button
+          type="button"
+          className="absolute bottom-20 right-4 z-10 rounded-full border border-white/40 bg-black/60 px-4 py-2 text-sm font-medium text-white backdrop-blur transition-colors hover:bg-black/85"
+          onClick={() => {
+            const art = artRef.current;
+            if (!art) return;
+            const target = Math.min(art.currentTime + 85, Math.max(0, art.duration - 1));
+            if (skipTo(target)) showHint('已跳过片头（+85秒）');
+            showIntroSkipRef.current = false;
+            setShowIntroSkip(false);
+          }}
+        >
+          跳过片头
         </button>
       )}
       {!error && stallPrompt && (
