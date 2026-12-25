@@ -26,13 +26,17 @@ export function Heartbeat() {
 
     let stopped = false;
     let rebound = false;
+    // 设备详细型号：安卓读 UA-CH 真实机型，iPhone 上报屏幕尺寸供服务端推断型号
+    let model = '';
+    const uaData = (navigator as Navigator & { userAgentData?: { getHighEntropyValues?: (h: string[]) => Promise<{ model?: string }> } }).userAgentData;
+    uaData?.getHighEntropyValues?.(['model']).then((v) => { model = v.model ?? ''; }).catch(() => {});
     const send = async () => {
       if (stopped || document.visibilityState !== 'visible') return;
       try {
         const res = await fetch('/api/heartbeat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ deviceId }),
+          body: JSON.stringify({ deviceId, hints: { model, screenW: window.screen.width, screenH: window.screen.height, dpr: window.devicePixelRatio } }),
           keepalive: true,
         });
         if (res.status === 403) {
@@ -61,7 +65,7 @@ export function Heartbeat() {
             await fetch('/api/auth/refresh', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ deviceId }),
+              body: JSON.stringify({ deviceId, hints: { model, screenW: window.screen.width, screenH: window.screen.height, dpr: window.devicePixelRatio } }),
             }).catch(() => {});
           }
         }

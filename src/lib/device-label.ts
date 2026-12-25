@@ -104,3 +104,44 @@ export function parseUserAgent(ua: string | null | undefined): DeviceInfo {
 
   return { label: '未知设备', platform: 'unknown' };
 }
+
+/** iPhone 屏幕逻辑分辨率 -> 可能型号（苹果 UA 不给型号，只能按屏幕推断） */
+const IPHONE_SCREENS: Record<string, string> = {
+  '320x568': 'iPhone SE (1代)',
+  '375x667': 'iPhone 6/6s/7/8/SE',
+  '414x736': 'iPhone 6/7/8 Plus',
+  '375x812': 'iPhone X/XS/11 Pro/12·13 mini',
+  '414x896': 'iPhone XR/11/11 Pro Max',
+  '390x844': 'iPhone 12/12 Pro/13/13 Pro/14',
+  '428x926': 'iPhone 12/13 Pro Max/14 Plus',
+  '393x852': 'iPhone 14 Pro/15/15 Pro/16',
+  '430x932': 'iPhone 14/15 Pro Max/15·16 Plus',
+  '402x874': 'iPhone 16 Pro',
+  '440x956': 'iPhone 16 Pro Max',
+  '420x912': 'iPhone 17',
+  '412x915': 'iPhone Air',
+  '404x880': 'iPhone 17 Pro',
+  '440x956@3': 'iPhone 17 Pro Max',
+};
+
+export interface ClientHints {
+  model?: string;
+  screenW?: number;
+  screenH?: number;
+  dpr?: number;
+}
+
+/** 结合客户端提示细化设备标签：安卓用真实机型，iPhone 按屏幕推断型号 */
+export function refineDeviceLabel(info: DeviceInfo, hints: ClientHints | undefined): DeviceInfo {
+  if (!hints) return info;
+  if (info.platform === 'android' && hints.model && hints.model !== 'K') {
+    return { ...info, label: friendlyModel(hints.model.trim()) };
+  }
+  if (info.platform === 'ios' && info.label === 'iPhone' && hints.screenW && hints.screenH) {
+    const w = Math.min(hints.screenW, hints.screenH);
+    const h = Math.max(hints.screenW, hints.screenH);
+    const hit = IPHONE_SCREENS[`${w}x${h}`];
+    if (hit) return { ...info, label: hit };
+  }
+  return info;
+}

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { claimOnlineSlot, isDeviceBanned, MAX_ONLINE_DEVICES } from '@/lib/online';
-import { parseUserAgent } from '@/lib/device-label';
+import { parseUserAgent, refineDeviceLabel, type ClientHints } from '@/lib/device-label';
 import { sessionInfoFromCookieHeader } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -39,8 +39,11 @@ export async function POST(req: Request) {
   if (guard) return guard;
 
   let deviceId: unknown;
+  let hints: ClientHints | undefined;
   try {
-    deviceId = (await req.json())?.deviceId;
+    const body = await req.json();
+    deviceId = body?.deviceId;
+    if (body?.hints && typeof body.hints === 'object') hints = body.hints as ClientHints;
   } catch {
     deviceId = undefined;
   }
@@ -69,7 +72,7 @@ export async function POST(req: Request) {
     const claim = await claimOnlineSlot(
       deviceId,
       now,
-      parseUserAgent(req.headers.get('user-agent'))
+      refineDeviceLabel(parseUserAgent(req.headers.get('user-agent')), hints)
     );
     if (claim === 'full') {
       return NextResponse.json(
