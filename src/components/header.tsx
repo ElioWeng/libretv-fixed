@@ -11,8 +11,17 @@ import { Icon, type IconName } from './icon';
 import { SearchHistoryDropdown, useSearchHistory } from './search-history';
 import { cn } from '@/lib/utils';
 
-/** 顶部导航：Logo、搜索框（首页外）、历史、设置 */
-export function Header({ showSearch = false }: { showSearch?: boolean }) {
+/** 顶部导航：Logo、搜索框（首页外）、历史、设置；首页另加手机底部导航 */
+export function Header({
+  showSearch = false,
+  bottomNav = false,
+  onSearchFocus,
+}: {
+  showSearch?: boolean;
+  /** 手机底部导航（首页/搜索/收藏/我的），仅首页开启，避免压播放器 */
+  bottomNav?: boolean;
+  onSearchFocus?: () => void;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -104,9 +113,6 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
 
           {/* 桌面 / 平板：完整导航 */}
           <nav className="hidden sm:flex items-center gap-1 ml-auto">
-            <HeaderLink href="/live" active={pathname === '/live'}>
-              直播
-            </HeaderLink>
             <HeaderLink href="/about" active={pathname === '/about'}>
               关于
             </HeaderLink>
@@ -162,9 +168,6 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
           >
             {/* 直播页顶栏有搜索框（<sm 隐藏）：这里补一个入口，进了直播页再搜频道 */}
             <div className="grid grid-cols-2 gap-1.5">
-              <MenuRow href="/live" active={pathname === '/live'} icon="bolt" onNavigate={closeMenu}>
-                直播
-              </MenuRow>
               <MenuRow href="/about" active={pathname === '/about'} icon="alert" onNavigate={closeMenu}>
                 关于
               </MenuRow>
@@ -194,6 +197,28 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
           </nav>
         )}
       </header>
+
+      {bottomNav && (
+        <nav
+          aria-label="底部导航"
+          className="fixed inset-x-0 bottom-0 z-40 lg:hidden glass border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="grid grid-cols-4">
+            <BottomNavItem
+              icon="home"
+              label="首页"
+              active={pathname === '/'}
+              onClick={() => {
+                router.push('/', { scroll: false });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+            <BottomNavItem icon="search" label="搜索" onClick={() => onSearchFocus?.()} />
+            <BottomNavItem icon="star" label="收藏" onClick={requestShowDownloadManager} />
+            <BottomNavItem icon="user" label="我的" onClick={() => setSettingsOpen(true)} />
+          </div>
+        </nav>
+      )}
 
       <SourceManagerDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <HistoryPanel open={historyOpen} onClose={() => setHistoryOpen(false)} />
@@ -287,6 +312,35 @@ function MenuAction({
     >
       <Icon name={icon} className="w-4 h-4 shrink-0" />
       {children}
+    </button>
+  );
+}
+
+
+function BottomNavItem({
+  icon,
+  label,
+  active = false,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  active?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors active:scale-95',
+        active ? 'text-accent font-semibold' : 'text-muted'
+      )}
+    >
+      <Icon name={icon} className="w-6 h-6" />
+      {label}
     </button>
   );
 }

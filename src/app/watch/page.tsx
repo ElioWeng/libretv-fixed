@@ -41,6 +41,12 @@ import {
   db,
 } from '@/lib/db';
 import { buildWatchUrl, cn, formatTime } from '@/lib/utils';
+import {
+  pullAndMergeProgress,
+  pushDeleteEpisodeProgress,
+  pushEpisodeProgress,
+  pushHistoryEntry,
+} from '@/lib/progress-sync';
 import { MAX_AUTO_SWITCHES, alignedEpisodeIndex } from '@/lib/playback-assist';
 import type { SourceConfig } from '@/lib/types';
 
@@ -168,6 +174,11 @@ function WatchContent() {
     const urlPos = parseInt(searchParams.get('position') || '0', 10) || 0;
     if (urlPos > 0) return urlPos;
     if (!vodId) return 0;
+    // 先拉其他设备的最新进度合并（最多等 1.2 秒，超时用本地，不挡起播）
+    await Promise.race([
+      pullAndMergeProgress(),
+      new Promise((r) => setTimeout(r, 1200)),
+    ]).catch(() => {});
     const entry = await db.progress.get(progressKeyOf(sourceKey, vodId, currentIndex));
     return entry?.position ?? 0;
   }, [searchParams, sourceKey, vodId, currentIndex]);
@@ -187,11 +198,32 @@ function WatchContent() {
         playbackPosition: 0,
         duration: 0,
         timestamp: Date.now(),
+      }).then(() => {
+        // 同步到其他设备（继续观看列表）；进度秒数由 handleProgress 增量上报
+        void db.history.get(`${sourceKey}_${vodId || currentUrl}`).then((e) => {
+          if (e) pushHistoryEntry(e);
+        });
       }).catch(() => {});
     }, 2000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verified, sourceKey, vodId, currentIndex, videoTitle, currentUrl]);
+
+  // 多设备同步上报节流：播放中最多 15 秒一次，暂停/隐藏/卸载时立即上报
+  const lastSyncPushRef = useRef(0);
+  const syncPush = useCallback(
+    (position: number, duration: number, force: boolean) => {
+      if (!vodId || !duration || position < 1) return;
+      const now = Date.now();
+      if (!force && now - lastSyncPushRef.current < 15_000) return;
+      lastSyncPushRef.current = now;
+      pushEpisodeProgress(sourceKey, vodId, currentIndex, position, duration);
+      void db.history.get(`${sourceKey}_${vodId}`).then((e) => {
+        if (e) pushHistoryEntry({ ...e, playbackPosition: position, duration, timestamp: now });
+      }).catch(() => {});
+    },
+    [sourceKey, vodId, currentIndex]
+  );
 
   // 播放中与暂停时的进度落盘逻辑一致，共用同一回调
   const handleProgress = useCallback(
@@ -199,9 +231,17 @@ function WatchContent() {
       if (vodId) {
         saveProgress(sourceKey, vodId, currentIndex, position, duration).catch(() => {});
         updateHistoryProgress(sourceKey, vodId || currentUrl, position, duration).catch(() => {});
+        syncPush(position, duration, false);
       }
     },
-    [sourceKey, vodId, currentIndex, currentUrl]
+    [sourceKey, vodId, currentIndex, currentUrl, syncPush]
+  );
+  const handlePauseProgress = useCallback(
+    (position: number, duration: number) => {
+      handleProgress(position, duration);
+      syncPush(position, duration, true);
+    },
+    [handleProgress, syncPush]
   );
 
   // 自动连播的 800ms 延迟切集要在卸载时取消，避免离开页面后跳转
@@ -289,7 +329,10 @@ function WatchContent() {
   );
 
   const handleEnded = useCallback(() => {
-    if (vodId) clearProgress(sourceKey, vodId, currentIndex).catch(() => {});
+    if (vodId) {
+      clearProgress(sourceKey, vodId, currentIndex).catch(() => {});
+      pushDeleteEpisodeProgress(sourceKey, vodId, currentIndex);
+    }
     if (store.autoplayNext && currentIndex < episodes.length - 1) {
       autoNextTimer.current = setTimeout(() => goEpisode(currentIndex + 1), 800);
     }
@@ -434,7 +477,7 @@ function WatchContent() {
                   getRestorePosition={getRestorePosition}
                   onRequestSwitchSource={handleRequestSwitchSource}
                   onTimeUpdate={handleProgress}
-                  onPause={handleProgress}
+                  onPause={handlePauseProgress}
                   onEnded={handleEnded}
                   hasPrevEpisode={currentIndex > 0}
                   hasNextEpisode={episodes.length > 0 && currentIndex < episodes.length - 1}

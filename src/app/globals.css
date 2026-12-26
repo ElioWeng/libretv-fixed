@@ -7,18 +7,18 @@
  * 深色主题沿用旧版 LibreTV 配色；浅色主题为对应的白底变体。
  */
 :root {
-  --c-page: 246 247 249;           /* #f6f7f9 */
+  --c-page: 238 241 246;           /* #eef1f6 浅灰蓝（参考视频清爽风） */
   --c-surface: 255 255 255;        /* #ffffff */
   --c-surface-raised: 255 255 255;
   --c-card: 255 255 255;
-  --c-chip: 238 240 243;           /* #eef0f3 */
-  --c-hover: 233 236 240;          /* #e9ecf0 */
-  --c-line: 224 227 232;           /* #e0e3e8 */
-  --c-content: 26 26 26;           /* #1a1a1a */
+  --c-chip: 232 236 243;           /* #e8ecf3 */
+  --c-hover: 226 232 242;          /* #e2e8f2 */
+  --c-line: 216 223 235;           /* #d8dfeb */
+  --c-content: 23 32 51;           /* #172033 深蓝灰文字 */
   --c-muted: 95 99 104;            /* #5f6368 */
   --c-faint: 107 114 128;          /* #6b7280（原 #8a8f98 对白底仅 3.2:1，加深后达到 AA 4.5:1） */
-  --c-accent: 37 99 235;           /* blue-600 */
-  --c-accent-hover: 29 78 216;     /* blue-700 */
+  --c-accent: 47 107 255;          /* #2f6bff 参考视频蓝 */
+  --c-accent-hover: 35 88 220;     /* #2358dc */
   --c-on-accent: 255 255 255;      /* accent 实心底上的文字色 */
   /* 语义状态色（亮色主题取偏深值，保证浅底上的对比度） */
   --c-danger: 220 38 38;           /* red-600 */
@@ -33,11 +33,11 @@
   --c-warning-solid: 180 83 9;     /* amber-700 */
   --c-info-solid: 29 78 216;       /* blue-700 */
   /* 液态玻璃（浅色）：白雾半透明 + 白高光边 */
-  --glass-bg: rgb(255 255 255 / 0.10);
-  --glass-bg-strong: rgb(255 255 255 / 0.16);
-  --glass-bg-fallback: rgb(255 255 255 / 0.78);
-  --glass-card-bg: rgb(255 255 255 / 0.22);
-  --glass-border: rgb(255 255 255 / 0.75);
+  --glass-bg: rgb(255 255 255 / 0.72);
+  --glass-bg-strong: rgb(255 255 255 / 0.88);
+  --glass-bg-fallback: rgb(255 255 255 / 0.92);
+  --glass-card-bg: rgb(255 255 255 / 0.92);
+  --glass-border: rgb(216 223 235 / 0.9);
   --glass-highlight: rgb(255 255 255 / 0.9);
   --glass-text-shadow: 0 1px 10px rgb(255 255 255 / 0.65);
   --glass-shadow: 0 8px 32px rgb(15 23 42 / 0.10);

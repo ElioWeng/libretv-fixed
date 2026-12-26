@@ -11,6 +11,7 @@ import { useAppStore, resolveSource } from '@/lib/store';
 import { useToast } from './toast';
 import { cn } from '@/lib/utils';
 import { addSearchHistory, db, type HistoryEntry } from '@/lib/db';
+import { pullAndMergeProgress } from '@/lib/progress-sync';
 import { resumeEpisodeIndex } from '@/lib/playback-assist';
 import { formatTime } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
@@ -37,9 +38,12 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
   useEffect(() => {
     if (!item) { setHistory(null); return; }
     let cancelled = false;
-    db.history.get(`${item.sourceKey}_${item.vodId}`)
-      .then((h) => { if (!cancelled) setHistory(h ?? null); })
-      .catch(() => {});
+    // 先合并其他设备的进度，「继续播放」显示最新集数/秒数
+    void pullAndMergeProgress().then(() =>
+      db.history.get(`${item.sourceKey}_${item.vodId}`)
+        .then((h) => { if (!cancelled) setHistory(h ?? null); })
+        .catch(() => {})
+    );
     return () => { cancelled = true; };
   }, [item]);
   const abortRef = useRef<AbortController | null>(null);

@@ -4,7 +4,8 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Header } from '@/components/header';
-import { RecommendSection } from '@/components/douban-section';
+import { RecommendSection, RECOMMEND_TYPES, type RecommendType } from '@/components/douban-section';
+import { requestShowDownloadManager } from '@/components/download-manager';
 import { DetailModal } from '@/components/detail-modal';
 import { AggregatedCard, aggregateResults } from '@/components/video-card';
 import { useAppStore, resolveSource, isInDisabledSubscription, isSourceDisabled } from '@/lib/store';
@@ -51,6 +52,15 @@ function HomeContent() {
   /** 流式搜索中已结算的源（data 就绪前用于增量渲染） */
   const [streamedOutcomes, setStreamedOutcomes] = useState<SourceSearchOutcome[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [recommendType, setRecommendType] = useState<RecommendType>('movie');
+  const focusSearch = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setTimeout(() => inputRef.current?.focus(), 250);
+  };
+  const pickType = (t: RecommendType) => {
+    setRecommendType(t);
+    if (urlQuery) router.push('/', { scroll: false });
+  };
 
   // URL 驱动搜索：?s= 变化时回填输入框
   useEffect(() => {
@@ -188,120 +198,158 @@ function HomeContent() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <Header />
+      <Header bottomNav onSearchFocus={focusSearch} />
 
-      <main className="relative flex-1 max-w-6xl w-full mx-auto px-4 py-6">
-        {/* 首屏氛围渐变 */}
-        {!urlQuery && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 h-[420px] -z-10"
-            style={{
-              background:
-                'radial-gradient(60% 60% at 50% 0%, rgba(35,173,229,0.14) 0%, rgba(35,173,229,0.04) 45%, transparent 75%), radial-gradient(40% 50% at 85% 10%, rgba(255,60,120,0.08) 0%, transparent 70%)',
-            }}
-          />
-        )}
-
-        {/* 搜索区 */}
-        <section className={cn('flex flex-col items-center', urlQuery ? 'mb-6' : 'mt-8 mb-8')}>
-          {!urlQuery && (
-            <header className="text-center mb-6 animate-glass-in glass-in-d1">
-              <h1 className="text-4xl sm:text-5xl font-bold brand-gradient">LibreTV</h1>
-            </header>
-          )}
-          {urlQuery && <h1 className="sr-only">LibreTV 视频搜索</h1>}
-          {/* 定位容器比胶囊宽一圈：浮层按它的宽度对齐，接缝处不会与胶囊边框错位 1px */}
-          <div ref={searchHistory.containerRef} className="relative z-30 w-full max-w-2xl animate-glass-in glass-in-d2">
-            <form
-              className="w-full"
-              onSubmit={(e) => {
-                e.preventDefault();
-                runSearch(input);
-              }}
+      <div className="flex flex-1 w-full max-w-[1440px] mx-auto">
+        {/* 桌面左侧边栏（参考视频）：发现 + 分类 + 我的收藏 */}
+        <aside className="hidden lg:flex w-52 shrink-0 flex-col gap-1 px-4 py-6 sticky top-14 self-start h-[calc(100vh-3.5rem)]">
+          <button
+            type="button"
+            onClick={() => pickType('movie')}
+            className={cn(
+              'flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-left transition-colors',
+              !urlQuery && recommendType === 'movie'
+                ? 'bg-accent/10 text-accent font-semibold'
+                : 'text-muted hover:bg-hover hover:text-content'
+            )}
+          >
+            <Icon name="home" className="w-5 h-5" />
+            发现首页
+          </button>
+          <div className="px-3 pt-4 pb-1 text-xs text-faint">分类</div>
+          {RECOMMEND_TYPES.map(({ type, label }) => (
+            <button
+              key={type}
+              type="button"
+              onClick={() => pickType(type)}
+              aria-pressed={!urlQuery && recommendType === type}
+              className={cn(
+                'flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-left transition-colors',
+                !urlQuery && recommendType === type
+                  ? 'bg-accent/10 text-accent font-semibold'
+                  : 'text-muted hover:bg-hover hover:text-content'
+              )}
             >
-              {/* 输入框与搜索按钮合并为一个胶囊：内部无边框，焦点态由容器统一表达；
-                  下拉展开时改为「上圆下直」并隐去底边，与下方浮层拼成同一个面板 */}
-              <div
-                className={cn(
-                  // 12px 圆角矩形（非胶囊）：收起态与展开态共用同一组上圆角，
-                  // 展开时输入框这部分形状完全不发生变化，上下圆角也与下拉保持一致；
-                  // 右侧与上下不留内边距，由搜索按钮拉伸填满、与搜索框边缘贴合
-                  'flex items-stretch min-h-12 pl-4 border',
-                  'transition-[background-color,border-color,border-radius] duration-200',
-                  searchHistory.visible
-                    ? // 展开时：外框（含上圆角）沿用输入框的聚焦样式不变，只把底边改为内部分隔线，
-                      // 使输入区在展开状态下仍是边界清晰的独立输入框，而非与列表糊成一片
-                      'glass-strong rounded-t-xl rounded-b-none border-accent border-b-line'
-                    : 'glass rounded-xl focus-within:border-accent focus-within:ring-1 focus-within:ring-accent/40'
-                )}
-              >
-                <input
-                  ref={inputRef}
-                  className="flex-1 min-w-0 pr-2 bg-transparent text-sm text-content placeholder:text-faint focus:outline-none"
-                  placeholder="输入影片名称..."
-                  value={input}
-                  maxLength={100}
-                  onChange={(e) => {
-                    setInput(e.target.value);
-                    searchHistory.resetActive();
-                  }}
-                  onFocus={searchHistory.onFocus}
-                  onKeyDown={(e) => searchHistory.onKeyDown(e, pickHistory)}
-                  role="combobox"
-                  aria-label="搜索影片"
-                  aria-expanded={searchHistory.visible}
-                  aria-controls="home-search-history"
-                  aria-autocomplete="list"
-                  aria-activedescendant={
-                    searchHistory.visible && searchHistory.activeIndex >= 0
-                      ? `home-search-history-${searchHistory.activeIndex}`
-                      : undefined
-                  }
-                />
-                {input && (
+              <Icon name="bolt" className="w-5 h-5" />
+              {label}
+            </button>
+          ))}
+          <div className="px-3 pt-4 pb-1 text-xs text-faint">我的</div>
+          <button
+            type="button"
+            onClick={requestShowDownloadManager}
+            className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-left text-muted hover:bg-hover hover:text-content transition-colors"
+          >
+            <Icon name="star" className="w-5 h-5" />
+            我的收藏
+          </button>
+        </aside>
+
+        <main className="relative flex-1 min-w-0 px-4 py-4 pb-24 lg:pb-8">
+          <h1 className="sr-only">LibreTV</h1>
+          {/* 顶部行：分类标签（选中加粗+蓝下划线）+ 右侧搜索胶囊 */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-5">
+            <nav
+              aria-label="分类"
+              className="flex items-center gap-4 sm:gap-5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x overscroll-x-contain"
+            >
+              {RECOMMEND_TYPES.map(({ type, label }) => {
+                const active = !urlQuery && recommendType === type;
+                return (
                   <button
+                    key={type}
                     type="button"
-                    className="shrink-0 self-center mr-1 p-1.5 rounded-full text-faint hover:text-content hover:bg-hover transition-colors"
-                    onClick={() => {
-                      setInput('');
-                      searchHistory.resetActive();
-                      inputRef.current?.focus();
-                    }}
-                    aria-label="清空"
+                    onClick={() => pickType(type)}
+                    aria-pressed={active}
+                    className={cn(
+                      'relative shrink-0 whitespace-nowrap pb-1.5 text-base transition-colors',
+                      active ? 'font-bold text-content' : 'text-muted hover:text-content'
+                    )}
                   >
-                    <Icon name="close" className="w-4 h-4" />
+                    {label}
+                    {active && (
+                      <span className="absolute inset-x-0 -bottom-0.5 h-[3px] rounded-full bg-accent" aria-hidden />
+                    )}
                   </button>
-                )}
-                {/* 主操作按钮：贴合搜索框右端——右侧圆角跟随容器、左侧直角，展开时右下角
-                    跟着容器一起改直角；按压改用亮度反馈（缩放会让贴合边缘露出缝隙） */}
-                <button
-                  type="submit"
+                );
+              })}
+            </nav>
+
+            <div ref={searchHistory.containerRef} className="relative z-30 w-full sm:w-80 sm:ml-auto">
+              <form
+                className="w-full"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  runSearch(input);
+                }}
+              >
+                <div
                   className={cn(
-                    'btn-primary shrink-0 px-4 font-medium transition-[background-color,filter] active:brightness-90',
-                    '!rounded-l-none',
-                    searchHistory.visible ? '!rounded-tr-xl !rounded-br-none' : '!rounded-r-xl'
+                    'flex items-center min-h-11 pl-4 pr-1.5 border bg-surface shadow-sm',
+                    'transition-[border-color,border-radius,box-shadow] duration-200',
+                    searchHistory.visible
+                      ? 'rounded-t-3xl rounded-b-none border-accent border-b-line'
+                      : 'rounded-full border-line focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25'
                   )}
                 >
-                  <Icon name="search" className="w-4 h-4" />
-                  搜索
-                </button>
-              </div>
-            </form>
-
-            {/* 最近搜索：与输入框无缝拼接；浮层不占文档流，出现/消失不会顶动下方内容 */}
-            {searchHistory.visible && (
-              <SearchHistoryDropdown
-                id="home-search-history"
-                matches={searchHistory.matches}
-                activeIndex={searchHistory.activeIndex}
-                onPick={pickHistory}
-                onRemove={searchHistory.remove}
-                onClearAll={searchHistory.clearAll}
-              />
-            )}
+                  <Icon name="search" className="w-[18px] h-[18px] shrink-0 text-faint" />
+                  <input
+                    ref={inputRef}
+                    className="flex-1 min-w-0 px-2 bg-transparent text-sm text-content placeholder:text-faint focus:outline-none"
+                    placeholder="搜索影片..."
+                    value={input}
+                    maxLength={100}
+                    onChange={(e) => {
+                      setInput(e.target.value);
+                      searchHistory.resetActive();
+                    }}
+                    onFocus={searchHistory.onFocus}
+                    onKeyDown={(e) => searchHistory.onKeyDown(e, pickHistory)}
+                    role="combobox"
+                    aria-label="搜索影片"
+                    aria-expanded={searchHistory.visible}
+                    aria-controls="home-search-history"
+                    aria-autocomplete="list"
+                    aria-activedescendant={
+                      searchHistory.visible && searchHistory.activeIndex >= 0
+                        ? `home-search-history-${searchHistory.activeIndex}`
+                        : undefined
+                    }
+                  />
+                  {input && (
+                    <button
+                      type="button"
+                      className="shrink-0 p-1.5 rounded-full text-faint hover:text-content hover:bg-hover transition-colors"
+                      onClick={() => {
+                        setInput('');
+                        searchHistory.resetActive();
+                        inputRef.current?.focus();
+                      }}
+                      aria-label="清空"
+                    >
+                      <Icon name="close" className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-on-accent transition hover:bg-accent-hover active:scale-95"
+                  >
+                    搜索
+                  </button>
+                </div>
+              </form>
+              {searchHistory.visible && (
+                <SearchHistoryDropdown
+                  id="home-search-history"
+                  matches={searchHistory.matches}
+                  activeIndex={searchHistory.activeIndex}
+                  onPick={pickHistory}
+                  onRemove={searchHistory.remove}
+                  onClearAll={searchHistory.clearAll}
+                />
+              )}
+            </div>
           </div>
-        </section>
 
         {/* 搜索结果 */}
         {urlQuery && (
@@ -394,15 +442,20 @@ function HomeContent() {
         {/* 首页推荐（有搜索时隐藏） */}
         {!urlQuery && (
           <RecommendSection
+            activeType={recommendType}
+            onTypeChange={setRecommendType}
             onPick={(title) => {
               setInput(title);
               runSearch(title);
             }}
           />
         )}
-      </main>
+        </main>
+      </div>
 
-      <SiteFooter />
+      <div className="pb-20 lg:pb-0">
+        <SiteFooter />
+      </div>
 
       <DetailModal item={detailItem} onClose={() => setDetailItem(null)} />
     </div>

@@ -243,6 +243,113 @@ export function PlayerShell({
   // 刚跳过的片段：给一个撤销窗口，误标导致跳掉正片时不必手动拖回去
   const [undoSkip, setUndoSkip] = useState<{ from: number; segment: ResolvedSegment } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 拖动进度条预览：目标时间气泡 + 画面小图（隐藏的第二个 video seek 抓帧，
+  // 抓不到就只显示时间，优雅降级不报错）
+  const [seekPreview, setSeekPreview] = useState<{ left: number; bottom: number; time: number } | null>(null);
+  const [seekFrameReady, setSeekFrameReady] = useState(false);
+  const seekCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewHlsRef = useRef<Hls | null>(null);
+  const previewUrlRef = useRef('');
+  const previewPendingRef = useRef<number | null>(null);
+  const previewLastSeekRef = useRef(0);
+
+  /** 销毁预览抓帧引擎（换集/卸载时） */
+  const destroySeekPreviewEngine = () => {
+    previewHlsRef.current?.destroy();
+    previewHlsRef.current = null;
+    const v = previewVideoRef.current;
+    if (v) {
+      v.removeAttribute('src');
+      v.load();
+    }
+    previewVideoRef.current = null;
+    previewUrlRef.current = '';
+    previewPendingRef.current = null;
+    setSeekFrameReady(false);
+  };
+
+  /** 把预览 video 当前帧画到气泡 canvas（cover 裁切）；失败静默（只显示时间） */
+  const drawSeekFrame = () => {
+    const v = previewVideoRef.current;
+    const canvas = seekCanvasRef.current;
+    if (!v || !canvas || v.videoWidth === 0) return;
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const cw = canvas.width;
+      const ch = canvas.height;
+      const scale = Math.max(cw / v.videoWidth, ch / v.videoHeight);
+      const w = v.videoWidth * scale;
+      const h = v.videoHeight * scale;
+      ctx.drawImage(v, (cw - w) / 2, (ch - h) / 2, w, h);
+      setSeekFrameReady(true);
+    } catch {
+      /* 跨源等异常：保持只显示时间 */
+    }
+  };
+
+  /**
+   * 请求预览帧：懒创建隐藏 video（HLS 用独立低码率 hls 实例，mp4/原生 HLS 直连），
+   * seek 节流 250ms，seeking 中只记最新目标，seeked 后补跳。
+   */
+  const requestSeekFrame = (target: number) => {
+    const mediaUrl = currentMediaUrlRef.current || propsRef.current.url;
+    if (!mediaUrl || !Number.isFinite(target)) return;
+    if (!previewVideoRef.current || previewUrlRef.current !== mediaUrl) {
+      destroySeekPreviewEngine();
+      const v = document.createElement('video');
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      v.setAttribute('aria-hidden', 'true');
+      previewVideoRef.current = v;
+      previewUrlRef.current = mediaUrl;
+      v.addEventListener('seeked', () => {
+        drawSeekFrame();
+        const pending = previewPendingRef.current;
+        previewPendingRef.current = null;
+        if (pending !== null && Math.abs(pending - v.currentTime) > 1) {
+          previewLastSeekRef.current = Date.now();
+          try { v.currentTime = pending; } catch { /* 忽略 */ }
+        }
+      });
+      const isHls = /\.m3u8(\?|$)/i.test(mediaUrl) || mediaUrl.includes('/api/proxy');
+      if (isHls && Hls.isSupported()) {
+        const hls = new Hls({
+          maxBufferLength: 8,
+          maxMaxBufferLength: 16,
+          startLevel: 0,
+          capLevelToPlayerSize: false,
+        });
+        previewHlsRef.current = hls;
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          // 预览只要最低码率，省流量也快
+          try { hls.currentLevel = 0; } catch { /* 忽略 */ }
+        });
+        hls.loadSource(mediaUrl);
+        hls.attachMedia(v);
+      } else {
+        // mp4 直链 / iOS 原生 HLS
+        v.src = mediaUrl;
+      }
+    }
+    const v = previewVideoRef.current;
+    if (!v) return;
+    const now = Date.now();
+    if (v.seeking || now - previewLastSeekRef.current < 250) {
+      previewPendingRef.current = target;
+      return;
+    }
+    previewLastSeekRef.current = now;
+    try {
+      v.currentTime = target;
+      // iOS 原生 HLS 暂停态 seek 可能不渲染帧：静音短暂播放再暂停触发出帧
+      if (v.paused) void v.play().then(() => { v.pause(); drawSeekFrame(); }).catch(() => {});
+    } catch {
+      /* 忽略，降级只显示时间 */
+    }
+  };
 
   /**
    * iPhone Safari 无元素全屏，原生全屏走 video.webkitEnterFullscreen（系统播放器），
@@ -1220,6 +1327,53 @@ export function PlayerShell({
     el?.addEventListener('touchcancel', onTouchCancel);
     el?.addEventListener('touchmove', onTouchMove, { passive: false });
     el?.addEventListener('contextmenu', onContextMenu);
+
+    // —— 拖动进度条预览气泡 ——
+    // 只监听不拦截：ArtPlayer 自己的拖动 seek 照常工作，手势层也不受影响
+    // （进度条在 .art-bottom 内，本就不进手势层）。
+    const progressEl = art.template?.$progress as HTMLElement | undefined;
+    let seekDragging = false;
+    const updateSeekPreview = (clientX: number) => {
+      const container = containerRef.current;
+      if (!container || !progressEl || !(art.duration > 0)) return;
+      const pRect = progressEl.getBoundingClientRect();
+      const cRect = container.getBoundingClientRect();
+      if (pRect.width === 0) return;
+      const ratio = Math.min(1, Math.max(0, (clientX - pRect.left) / pRect.width));
+      const target = ratio * art.duration;
+      const left = Math.min(
+        Math.max(clientX - cRect.left, 88),
+        Math.max(88, cRect.width - 88)
+      );
+      const bottom = cRect.height - (pRect.top - cRect.top) + 10;
+      setSeekPreview({ left, bottom, time: target });
+      requestSeekFrame(target);
+    };
+    const onProgressPointerDown = (e: PointerEvent) => {
+      seekDragging = true;
+      updateSeekPreview(e.clientX);
+    };
+    const onProgressPointerMove = (e: PointerEvent) => {
+      // 桌面悬停进度条也预览；触屏只在按下拖动时
+      if (seekDragging || e.pointerType === 'mouse') updateSeekPreview(e.clientX);
+    };
+    const onWindowPointerMove = (e: PointerEvent) => {
+      // 拖出进度条范围仍跟随；没在拖时绝不响应（否则鼠标在页面任何位置都冒气泡）
+      if (seekDragging) updateSeekPreview(e.clientX);
+    };
+    const onProgressPointerUp = () => {
+      seekDragging = false;
+      setSeekPreview(null);
+    };
+    const onProgressPointerLeave = (e: PointerEvent) => {
+      if (!seekDragging && e.pointerType === 'mouse') setSeekPreview(null);
+    };
+    progressEl?.addEventListener('pointerdown', onProgressPointerDown);
+    progressEl?.addEventListener('pointermove', onProgressPointerMove);
+    progressEl?.addEventListener('pointerleave', onProgressPointerLeave);
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onProgressPointerUp);
+    window.addEventListener('pointercancel', onProgressPointerUp);
     // 增强开启 + iPhone：原生全屏按钮改走网页全屏（系统播放器里没有增强画面）。
     // capture 阶段拦截，ArtPlayer 自己的 click 处理器就不会再触发。
     const onFullscreenCapture = (e: Event) => {
@@ -1262,6 +1416,13 @@ export function PlayerShell({
       el?.removeEventListener('touchcancel', onTouchCancel);
       el?.removeEventListener('touchmove', onTouchMove);
       el?.removeEventListener('contextmenu', onContextMenu);
+      progressEl?.removeEventListener('pointerdown', onProgressPointerDown);
+      progressEl?.removeEventListener('pointermove', onProgressPointerMove);
+      progressEl?.removeEventListener('pointerleave', onProgressPointerLeave);
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onProgressPointerUp);
+      window.removeEventListener('pointercancel', onProgressPointerUp);
+      destroySeekPreviewEngine();
       el?.removeEventListener('click', onFullscreenCapture, true);
       el?.removeEventListener('click', onClickCapture, true);
       clearLongPressTimer();
@@ -1373,6 +1534,8 @@ export function PlayerShell({
   useEffect(() => {
     // 挂载时的首次由创建 effect 的 customType 触发，跳过避免重复加载
     if (firstUrlRef.current) { firstUrlRef.current = false; return; }
+    destroySeekPreviewEngine();
+    setSeekPreview(null);
     loadEpisode(url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
@@ -1490,6 +1653,25 @@ export function PlayerShell({
             <button className="btn-ghost btn-sm" onClick={() => location.reload()}>
               重新加载
             </button>
+          </div>
+        </div>
+      )}
+      {seekPreview && !error && (
+        <div
+          className="absolute z-20 pointer-events-none -translate-x-1/2 flex flex-col items-center"
+          style={{ left: seekPreview.left, bottom: seekPreview.bottom }}
+          aria-hidden
+        >
+          <div className="overflow-hidden rounded-lg border border-white/30 bg-black/85 shadow-lg">
+            <canvas
+              ref={seekCanvasRef}
+              width={176}
+              height={99}
+              className={seekFrameReady ? 'block h-[99px] w-[176px]' : 'hidden'}
+            />
+            <div className="px-2 py-1 text-center text-xs font-medium text-white tabular-nums">
+              {formatTime(seekPreview.time)} / {formatTime(artRef.current?.duration || 0)}
+            </div>
           </div>
         </div>
       )}

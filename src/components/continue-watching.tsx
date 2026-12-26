@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -11,6 +11,7 @@ import {
   MAX_HISTORY,
 } from '@/lib/db';
 import { buildContinueWatching, type ContinueWatchingItem } from '@/lib/continue-watching';
+import { pullAndMergeProgress, pushDeleteHistory, pushHistoryEntry } from '@/lib/progress-sync';
 import { buildWatchUrl, formatTime } from '@/lib/utils';
 import { resolveSource, useAppStore } from '@/lib/store';
 import { SmartImage } from './smart-image';
@@ -23,6 +24,8 @@ import { useToast } from './toast';
  * 无记录时整区不渲染，不占位。
  */
 export function ContinueWatching() {
+  // 打开首页先拉其他设备的进度合并，useLiveQuery 会随 Dexie 变化自动刷新
+  useEffect(() => { void pullAndMergeProgress(); }, []);
   const history = useLiveQuery(
     () => db.history.orderBy('timestamp').reverse().limit(MAX_HISTORY).toArray(),
     []
@@ -33,7 +36,7 @@ export function ContinueWatching() {
 
   return (
     <section aria-label="继续观看" className="mb-8 animate-glass-in glass-in-d3">
-      <h2 className="text-base font-semibold text-content mb-3">继续观看</h2>
+      <h2 className="text-lg font-bold text-content mb-3">继续观看</h2>
       <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 scrollbar-none snap-x">
         {items.map((item, i) => (
           <ContinueCard key={item.entry.id} item={item} index={i} />
@@ -66,20 +69,26 @@ function ContinueCard({ item, index }: { item: ContinueWatchingItem; index: numb
   const remove = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    void removeHistoryAndProgress(entry.sourceKey, entry.vodId).then(() => {
+    void (async () => {
+      const prefix = `${entry.sourceKey}_${entry.vodId}_`;
+      const keys = await db.progress.filter((p) => p.key.startsWith(prefix)).primaryKeys();
+      await removeHistoryAndProgress(entry.sourceKey, entry.vodId);
+      pushDeleteHistory(entry.sourceKey, entry.vodId, keys as string[]);
+    })().then(() => {
       toast('已从继续观看移除', 'info', {
         action: {
           label: '撤销',
           onClick: () => {
-            void upsertHistory({ ...entry }).then(() =>
-              saveProgress(
+            void upsertHistory({ ...entry, timestamp: Date.now() }).then(() => {
+              pushHistoryEntry({ ...entry, timestamp: Date.now() });
+              return saveProgress(
                 entry.sourceKey,
                 entry.vodId,
                 entry.episodeIndex,
                 entry.playbackPosition,
                 entry.duration
-              )
-            );
+              );
+            });
           },
         },
       });

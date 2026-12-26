@@ -467,7 +467,7 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
         )}
       </div>
       <div className="p-2">
-        <div className="text-xs font-medium text-content truncate" title={item.title}>
+        <div className="text-sm font-medium text-content truncate" title={item.title}>
           {item.title}
         </div>
       </div>

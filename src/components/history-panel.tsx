@@ -19,6 +19,7 @@ import {
 import { buildWatchUrl, cn, formatRelativeTime, formatTime } from '@/lib/utils';
 import { useToast } from './toast';
 import { resolveSource, useAppStore } from '@/lib/store';
+import { pullAndMergeProgress, pushClearAllProgress, pushDeleteHistory, pushHistoryEntry } from '@/lib/progress-sync';
 
 /**
  * 观看历史面板（IndexedDB 实时查询）。
@@ -35,6 +36,8 @@ export function HistoryPanel({ open, onClose }: { open: boolean; onClose: () => 
     () => db.history.orderBy('timestamp').reverse().limit(MAX_HISTORY).toArray(),
     [open]
   );
+  // 打开面板时合并其他设备的进度
+  useEffect(() => { if (open) void pullAndMergeProgress(); }, [open]);
   const { toast } = useToast();
   const [confirmClear, setConfirmClear] = useState(false);
   const [query, setQuery] = useState('');
@@ -127,7 +130,7 @@ export function HistoryPanel({ open, onClose }: { open: boolean; onClose: () => 
         confirmLabel="清空"
         onCancel={() => setConfirmClear(false)}
         onConfirm={() => {
-          void clearAllHistory().then(() => toast('观看历史已清空', 'success'));
+          void clearAllHistory().then(() => { pushClearAllProgress(); toast('观看历史已清空', 'success'); });
           setConfirmClear(false);
         }}
       />
@@ -160,6 +163,7 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
 
   const remove = () => {
     void removeHistory(item.sourceKey, item.vodId).then(() => {
+      pushDeleteHistory(item.sourceKey, item.vodId);
       // 轻操作：给撤销窗口，恢复时写回原记录
       toast('已删除该记录', 'info', {
         action: {
@@ -176,7 +180,7 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
               playbackPosition: item.playbackPosition,
               duration: item.duration,
               timestamp: item.timestamp,
-            }).then(() => toast('已恢复', 'success'));
+            }).then(() => { pushHistoryEntry({ ...item, timestamp: Date.now() }); toast('已恢复', 'success'); });
           },
         },
       });

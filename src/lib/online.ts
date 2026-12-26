@@ -39,7 +39,7 @@ function redisConfig(): { url: string; token: string } | null {
 }
 
 /** 执行一组 Redis 命令（pipeline），成功返回每条命令的 result，失败返回 null */
-async function redisPipeline(commands: (string | number)[][]): Promise<unknown[] | null> {
+export async function redisPipeline(commands: (string | number)[][]): Promise<unknown[] | null> {
   const cfg = redisConfig();
   if (!cfg) return null;
   try {

@@ -25,6 +25,8 @@ export type IconName =
   | 'alert'
   | 'gear'
   | 'home'
+  | 'star'
+  | 'user'
   | 'menu';
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -140,6 +142,22 @@ const PATHS: Record<IconName, ReactNode> = {
       strokeLinejoin="round"
       strokeWidth={2}
       d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75"
+    />
+  ),
+  star: (
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={2}
+      d="m11.48 3.5a.56.56 0 0 1 1.04 0l2.13 5.11a.56.56 0 0 0 .47.35l5.52.44c.5.04.7.66.32.99l-4.2 3.6a.56.56 0 0 0-.18.56l1.28 5.38a.56.56 0 0 1-.84.61l-4.72-2.88a.56.56 0 0 0-.59 0l-4.73 2.88a.56.56 0 0 1-.84-.6l1.29-5.39a.56.56 0 0 0-.18-.56l-4.2-3.6a.56.56 0 0 1 .33-.99l5.51-.44a.56.56 0 0 0 .48-.35L11.48 3.5Z"
+    />
+  ),
+  user: (
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={2}
+      d="M17.98 18.8a6.93 6.93 0 0 0-11.96 0M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Z"
     />
   ),
   /** 汉堡菜单（移动端顶栏折叠入口） */
