@@ -6,8 +6,9 @@ import { decideBotGuard, isBotGuardEnabled } from '@/lib/bot-guard';
  *
  * - 已登录（有效 ltv_session）一律放行，开加速器/VPN 不受影响；
  * - AI 爬虫 / 工具 UA 直接 403；
- * - 机房 IP 未登录：只给极简登录页（不下发站内 JS 与 API 数据），
- *   输对共享密码登录后放行全站；
+ * - 所有未登录请求只给极简登录页（不下发首页壳/JS/CSS/API 数据），
+ *   输对共享密码登录后放行全站；未登录 API 回 401，静态资源 403
+ *   （含 sw.js，不泄露版本；已登录设备带 cookie 正常更新 SW）；
  * - 环境变量 BOT_GUARD=off 可整体关闭。
  *
  * Edge runtime 无 node:crypto，会话校验用 Web Crypto 复刻 lib/auth 的
@@ -134,6 +135,8 @@ function forbidden(): NextResponse {
 
 export async function middleware(req: NextRequest): Promise<NextResponse> {
   if (!isBotGuardEnabled(process.env)) return NextResponse.next();
+  // 未配置合格密码时不拦截，避免把管理员锁在门外（生产已配置）
+  if (!getPassword()) return NextResponse.next();
 
   const decision = decideBotGuard({
     userAgent: req.headers.get('user-agent'),
@@ -147,9 +150,15 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
   if (decision === 'allow') return NextResponse.next();
   if (decision === 'block') return forbidden();
 
-  // login-only：机房 IP / 行为异常未登录，只给登录页与登录接口
+  // login-only：未登录只给极简登录页与登录接口
   const { pathname } = req.nextUrl;
   if (pathname === '/api/auth' && req.method === 'POST') return NextResponse.next();
+  if (pathname.startsWith('/api/')) {
+    return NextResponse.json(
+      { error: '未登录' },
+      { status: 401, headers: { 'cache-control': 'no-store' } }
+    );
+  }
   if (req.method === 'GET' && (req.headers.get('accept') ?? '').includes('text/html')) {
     return new NextResponse(LOGIN_PAGE, {
       status: 200,

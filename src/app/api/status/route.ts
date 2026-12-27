@@ -15,6 +15,14 @@ export async function GET(req: Request) {
   const session = passwordRequired ? sessionInfoFromCookieHeader(req.headers.get('cookie')) : null;
   const blocked = !!session?.deviceId && (await isDeviceBanned(session.deviceId));
   const verified = !!session && !blocked;
+  // 未登录只给最小状态，不下发源列表/版本等可复刻信息
+  if (passwordRequired && !verified) {
+    return NextResponse.json({
+      passwordRequired,
+      passwordConfigError: getPasswordConfigError(),
+      verified: false,
+    });
+  }
   const envSources = getEnvSourcesWithWarnings();
   const envLiveSources = getEnvLiveSourcesWithWarnings();
   const envSubscriptions = getEnvSubscriptionsWithWarnings();

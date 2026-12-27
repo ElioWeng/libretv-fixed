@@ -93,16 +93,16 @@ describe('decideBotGuard', () => {
       'login-only'
     );
   });
-  it('正常手机浏览器放行', () => {
-    expect(decideBotGuard(input())).toBe('allow');
-    expect(decideBotGuard(input({ userAgent: WECHAT_UA }))).toBe('allow');
+  it('正常手机浏览器未登录也只给登录页（不暴露首页壳）', () => {
+    expect(decideBotGuard(input())).toBe('login-only');
+    expect(decideBotGuard(input({ userAgent: WECHAT_UA }))).toBe('login-only');
   });
-  it('API 请求不看行为信号（未登录由 API 自己 401）', () => {
+  it('未登录 API 请求同样 login-only（middleware 回 401）', () => {
     expect(
       decideBotGuard(
         input({ isPageNavigation: false, acceptLanguage: null, secFetchMode: null })
       )
-    ).toBe('allow');
+    ).toBe('login-only');
   });
 });
 

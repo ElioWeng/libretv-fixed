@@ -7,13 +7,11 @@ import { DATACENTER_RANGES_ENCODED } from './datacenter-ranges';
  * 1. 已登录（有效 ltv_session）一律放行 —— Ma 开加速器 IP 变机房也不受影响；
  * 2. AI 爬虫 UA 直接 403，连登录页都不给；
  * 3. 工具/无头浏览器 UA 直接 403；
- * 4. 机房 IP（云厂商公开 IP 段快照）未登录时只给极简登录页，
- *    输对共享密码登录后放行全站（Ma 开 VPN 时走这条）；
- * 5. 行为信号异常（自称浏览器但无 Accept-Language 且无 Sec-Fetch 头）
- *    同机房 IP 处理，只给登录页。
+ * 4. 其余所有未登录请求一律只给极简登录页（不下发首页壳/JS/CSS/API 数据），
+ *    不管 IP 是否机房、UA 是否正常 —— 云端浏览器 UA 正常且 IP 段外
+ *    也拿不到界面，输对共享密码登录后才放行全站。
  *
- * 局限（如实）：UA 可伪造、住宅代理 IP 不在机房段内、IPv6 未收录、
- * 快照之外的云厂商新增段会漏；真人用手机打开截图仿界面防不住。
+ * 局限（如实）：真人输对密码后截图仿界面防不住；仓库公开源码另说。
  * 开关：环境变量 BOT_GUARD=off（或 0/false）关闭全部检测。
  */
 
@@ -175,18 +173,8 @@ export function decideBotGuard(input: BotGuardInput): BotGuardDecision {
   // AI 爬虫与工具 UA 直接拦，连登录页都不给
   if (isAiCrawlerUa(input.userAgent)) return 'block';
   if (isToolUa(input.userAgent)) return 'block';
-  // 机房 IP：只给登录页，输对密码后放行
-  if (isDatacenterIp(input.clientIp)) return 'login-only';
-  // 行为信号：自称浏览器打开页面，却无语言头也无 Sec-Fetch 头
-  // （正常浏览器/微信/QQ 内置浏览器都会带 Accept-Language）
-  if (
-    input.isPageNavigation &&
-    !input.acceptLanguage &&
-    !input.secFetchMode
-  ) {
-    return 'login-only';
-  }
-  return 'allow';
+  // 其余未登录一律只给极简登录页，不暴露首页壳与站内资源
+  return 'login-only';
 }
 
 /** BOT_GUARD=off/0/false 时关闭检测（默认开） */
