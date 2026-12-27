@@ -86,11 +86,10 @@ const LOGIN_PAGE = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>LibreTV 登录</title>
+<title></title>
 <style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#eef1f6;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1a2233}
 .card{background:#fff;border-radius:20px;padding:36px 28px;width:min(88vw,360px);box-shadow:0 12px 40px rgba(30,50,100,.12);text-align:center}
-h1{font-size:22px;margin:0 0 6px}p{color:#7a8699;font-size:14px;margin:0 0 22px}
 input{width:100%;padding:13px 16px;border:1.5px solid #dde3ee;border-radius:12px;font-size:16px;outline:none}
 input:focus{border-color:#2f6bff}
 button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:12px;background:#2f6bff;color:#fff;font-size:16px;font-weight:600;cursor:pointer}
@@ -100,10 +99,8 @@ button:disabled{opacity:.55}
 </head>
 <body>
 <div class="card">
-<h1>LibreTV</h1>
-<p>请输入密码登录</p>
-<input id="pwd" type="password" placeholder="密码" autocomplete="current-password">
-<button id="btn">登录</button>
+<input id="pwd" type="password" autocomplete="current-password">
+<button id="btn" aria-label="→">→</button>
 <div id="err"></div>
 </div>
 <script>
@@ -115,8 +112,8 @@ async function login(){
     var r=await fetch('/api/auth',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:pwd.value,deviceId:deviceId()})});
     var d=await r.json().catch(function(){return{}});
     if(r.ok&&d.success){location.href='/';return}
-    err.textContent=d.error||'登录失败，请重试';
-  }catch(e){err.textContent='网络错误，请重试'}
+    err.textContent=d.error||'密码错误';
+  }catch(e){err.textContent='网络错误'}
   btn.disabled=false;
 }
 btn.onclick=login;
