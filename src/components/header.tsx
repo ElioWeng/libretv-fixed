@@ -29,6 +29,8 @@ export function Header({
   /** 移动端（<sm）折叠菜单：窄屏放不下 5 个导航项 + 3 个图标按钮 */
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
+  /** 底部导航伸缩标签的展开项：点哪个展开哪个，同一时间只展开一个 */
+  const [bottomTab, setBottomTab] = useState<'home' | 'search' | 'fav' | 'mine'>('home');
   // 与首页搜索框共用同一套「最近搜索」下拉逻辑
   const searchHistory = useSearchHistory(query);
 
@@ -203,24 +205,56 @@ export function Header({
           aria-label="底部导航"
           className="fixed inset-x-0 bottom-0 z-40 lg:hidden glass border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)]"
         >
-          <div className="grid grid-cols-4">
+          <div className="flex items-center justify-center gap-1.5 px-3 py-2">
             <BottomNavItem
               icon="home"
               label="首页"
-              active={pathname === '/'}
+              active={bottomTab === 'home'}
               onClick={() => {
+                setBottomTab('home');
                 router.push('/', { scroll: false });
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
-            <BottomNavItem icon="search" label="搜索" onClick={() => onSearchFocus?.()} />
-            <BottomNavItem icon="star" label="收藏" onClick={requestShowDownloadManager} />
-            <BottomNavItem icon="user" label="我的" onClick={() => setSettingsOpen(true)} />
+            <BottomNavItem
+              icon="search"
+              label="搜索"
+              active={bottomTab === 'search'}
+              onClick={() => {
+                setBottomTab('search');
+                onSearchFocus?.();
+              }}
+            />
+            <BottomNavItem
+              icon="star"
+              label="收藏"
+              active={bottomTab === 'fav'}
+              onClick={() => {
+                setBottomTab('fav');
+                requestShowDownloadManager();
+              }}
+            />
+            <BottomNavItem
+              icon="user"
+              label="我的"
+              active={bottomTab === 'mine'}
+              onClick={() => {
+                setBottomTab('mine');
+                setSettingsOpen(true);
+              }}
+            />
           </div>
         </nav>
       )}
 
-      <SourceManagerDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SourceManagerDrawer
+        open={settingsOpen}
+        onClose={() => {
+          setSettingsOpen(false);
+          // 设置抽屉关掉后底部导航展开项回首页（从顶栏进设置时不影响）
+          setBottomTab((t) => (t === 'mine' ? 'home' : t));
+        }}
+      />
       <HistoryPanel open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </>
   );
@@ -317,6 +351,10 @@ function MenuAction({
 }
 
 
+/**
+ * 底部导航伸缩标签：未选中只露图标收成小圆，选中横向展开成胶囊（图标+文字、浅蓝底）。
+ * 展开靠标签 max-width/opacity 过渡带动按钮宽度平滑伸缩，约 300ms；减弱动态时无动画。
+ */
 function BottomNavItem({
   icon,
   label,
@@ -335,12 +373,24 @@ function BottomNavItem({
       aria-label={label}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors active:scale-95',
-        active ? 'text-accent font-semibold' : 'text-muted'
+        'flex h-[52px] items-center justify-center rounded-full text-sm',
+        'transition-[background-color,color,padding] duration-300 ease-out motion-reduce:transition-none',
+        'active:scale-95',
+        active
+          ? 'bg-accent/15 px-5 font-semibold text-accent'
+          : 'w-[52px] px-0 text-muted hover:text-content'
       )}
     >
-      <Icon name={icon} className="w-6 h-6" />
-      {label}
+      <Icon name={icon} className="h-6 w-6 shrink-0" />
+      <span
+        aria-hidden={!active}
+        className={cn(
+          'overflow-hidden whitespace-nowrap transition-all duration-300 ease-out motion-reduce:transition-none',
+          active ? 'ml-1.5 max-w-[3em] opacity-100' : 'ml-0 max-w-0 opacity-0'
+        )}
+      >
+        {label}
+      </span>
     </button>
   );
 }
