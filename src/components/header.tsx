@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ThemeToggle } from './theme';
 import { SourceManagerDrawer } from './source-manager';
@@ -30,7 +30,7 @@ export function Header({
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   /** 底部导航伸缩标签的展开项：点哪个展开哪个，同一时间只展开一个 */
-  const [bottomTab, setBottomTab] = useState<'home' | 'search' | 'fav' | 'mine'>('home');
+  const [bottomTab, setBottomTab] = useState<BottomTab>('home');
   // 与首页搜索框共用同一套「最近搜索」下拉逻辑
   const searchHistory = useSearchHistory(query);
 
@@ -201,50 +201,23 @@ export function Header({
       </header>
 
       {bottomNav && (
-        <nav
-          aria-label="底部导航"
-          className="fixed inset-x-0 bottom-0 z-40 lg:hidden glass border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)]"
-        >
-          <div className="flex items-center justify-center gap-1.5 px-3 py-2">
-            <BottomNavItem
-              icon="home"
-              label="首页"
-              active={bottomTab === 'home'}
-              onClick={() => {
-                setBottomTab('home');
-                router.push('/', { scroll: false });
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            />
-            <BottomNavItem
-              icon="search"
-              label="搜索"
-              active={bottomTab === 'search'}
-              onClick={() => {
-                setBottomTab('search');
-                onSearchFocus?.();
-              }}
-            />
-            <BottomNavItem
-              icon="star"
-              label="收藏"
-              active={bottomTab === 'fav'}
-              onClick={() => {
-                setBottomTab('fav');
-                requestShowDownloadManager();
-              }}
-            />
-            <BottomNavItem
-              icon="user"
-              label="我的"
-              active={bottomTab === 'mine'}
-              onClick={() => {
-                setBottomTab('mine');
-                setSettingsOpen(true);
-              }}
-            />
-          </div>
-        </nav>
+        <BottomNav
+          active={bottomTab}
+          onPreview={setBottomTab}
+          onActivate={(tab) => {
+            setBottomTab(tab);
+            if (tab === 'home') {
+              router.push('/', { scroll: false });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else if (tab === 'search') {
+              onSearchFocus?.();
+            } else if (tab === 'fav') {
+              requestShowDownloadManager();
+            } else {
+              setSettingsOpen(true);
+            }
+          }}
+        />
       )}
 
       <SourceManagerDrawer
@@ -351,31 +324,232 @@ function MenuAction({
 }
 
 
+type BottomTab = 'home' | 'search' | 'fav' | 'mine';
+
+const BOTTOM_TABS: { key: BottomTab; icon: IconName; label: string }[] = [
+  { key: 'home', icon: 'home', label: '首页' },
+  { key: 'search', icon: 'search', label: '搜索' },
+  { key: 'fav', icon: 'star', label: '收藏' },
+  { key: 'mine', icon: 'user', label: '我的' },
+];
+
+/**
+ * 手机底部导航：伸缩标签 + 滑动选择。
+ * 点按走原 click；按下横向滑动时展开胶囊跟随手指在四项间切换（只预览不触发），
+ * 松手才触发最终项一次；滑出导航范围松手或 pointercancel 则恢复滑动前选中项、不触发。
+ */
+function BottomNav({
+  active,
+  onPreview,
+  onActivate,
+}: {
+  active: BottomTab;
+  /** 滑动预览：只改展开项，不触发动作 */
+  onPreview: (tab: BottomTab) => void;
+  /** 点按或滑动松手：展开并触发动作 */
+  onActivate: (tab: BottomTab) => void;
+}) {
+  const itemRefs = useRef(new Map<BottomTab, HTMLButtonElement>());
+  const gestureRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startTab: BottomTab;
+    pressedTab: BottomTab;
+    previewTab: BottomTab;
+    sliding: boolean;
+    out: boolean;
+  } | null>(null);
+  /** 滑动松手后紧随的 click 要吞掉，避免动作触发两次 */
+  const suppressClickUntilRef = useRef(0);
+  const [sliding, setSliding] = useState(false);
+
+  /** 手指 x 最近的项（按各按钮当前中心点；带 3px 迟滞防边界抖动） */
+  const candidateAt = (x: number, current: BottomTab): BottomTab => {
+    let nearest: BottomTab = current;
+    let nearestCenter = 0;
+    let nearestDist = Infinity;
+    let currentCenter = 0;
+    for (const { key } of BOTTOM_TABS) {
+      const el = itemRefs.current.get(key);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const center = rect.left + rect.width / 2;
+      if (key === current) currentCenter = center;
+      const dist = Math.abs(x - center);
+      if (dist < nearestDist) {
+        nearestDist = dist;
+        nearest = key;
+        nearestCenter = center;
+      }
+    }
+    if (nearest === current) return current;
+    const mid = (currentCenter + nearestCenter) / 2;
+    if (nearestCenter > currentCenter && x < mid + 3) return current;
+    if (nearestCenter < currentCenter && x > mid - 3) return current;
+    return nearest;
+  };
+
+  const tabFromEvent = (e: ReactPointerEvent): BottomTab | undefined =>
+    (e.target as HTMLElement).closest<HTMLElement>('[data-bottom-tab]')?.dataset.bottomTab as
+      | BottomTab
+      | undefined;
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (gestureRef.current) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // 上一次滑动的 click 已在松手后同步派发完，新一次按下可以解除吞 click
+    suppressClickUntilRef.current = 0;
+    const pressedTab = tabFromEvent(e) ?? candidateAt(e.clientX, active);
+    gestureRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTab: active,
+      pressedTab,
+      previewTab: pressedTab,
+      sliding: false,
+      out: false,
+    };
+    // 按下即预览展开，跟手更灵敏；点按的动作仍等 click 触发
+    if (pressedTab !== active) onPreview(pressedTab);
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (!g || e.pointerId !== g.pointerId) return;
+    if (!g.sliding) {
+      if (Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 8) return;
+      g.sliding = true;
+      setSliding(true);
+      // 捕获后手指滑出导航也能收到 move/up（触摸本有隐式捕获，这里统一）
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* 捕获失败不影响滑动判定 */
+      }
+    }
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const out =
+      e.clientX < rect.left - 20 ||
+      e.clientX > rect.right + 20 ||
+      e.clientY < rect.top - 36 ||
+      e.clientY > rect.bottom + 20;
+    if (out) {
+      g.out = true;
+      if (g.previewTab !== g.startTab) {
+        g.previewTab = g.startTab;
+        onPreview(g.startTab);
+      }
+      return;
+    }
+    g.out = false;
+    const candidate = candidateAt(e.clientX, g.previewTab);
+    if (candidate !== g.previewTab) {
+      g.previewTab = candidate;
+      onPreview(candidate);
+      // iOS Safari 无 vibrate，静默跳过
+      navigator.vibrate?.(10);
+    }
+  };
+
+  const endGesture = (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const g = gestureRef.current;
+    if (!g || e.pointerId !== g.pointerId) return;
+    gestureRef.current = null;
+    setSliding(false);
+    if (cancelled) {
+      suppressClickUntilRef.current = Date.now() + 600;
+      if (g.previewTab !== g.startTab) onPreview(g.startTab);
+      return;
+    }
+    if (g.sliding) {
+      suppressClickUntilRef.current = Date.now() + 600;
+      if (g.out) {
+        if (g.previewTab !== g.startTab) onPreview(g.startTab);
+      } else {
+        onActivate(g.previewTab);
+      }
+      return;
+    }
+    // 点按：释放点不在按下项上（鼠标滑开）则恢复且不触发；在按下项上则等 click 触发
+    if (tabFromEvent(e) !== g.pressedTab) {
+      suppressClickUntilRef.current = Date.now() + 600;
+      if (g.previewTab !== g.startTab) onPreview(g.startTab);
+    }
+  };
+
+  return (
+    <nav
+      aria-label="底部导航"
+      className="fixed inset-x-0 bottom-0 z-40 lg:hidden glass border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)]"
+    >
+      <div
+        className="flex touch-none select-none items-center justify-center gap-1.5 px-3 py-2 [-webkit-touch-callout:none]"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => endGesture(e, false)}
+        onPointerCancel={(e) => endGesture(e, true)}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {BOTTOM_TABS.map(({ key, icon, label }) => (
+          <BottomNavItem
+            key={key}
+            tabKey={key}
+            icon={icon}
+            label={label}
+            active={active === key}
+            sliding={sliding}
+            buttonRef={(el) => {
+              if (el) itemRefs.current.set(key, el);
+              else itemRefs.current.delete(key);
+            }}
+            onClick={() => {
+              if (Date.now() < suppressClickUntilRef.current) return;
+              onActivate(key);
+            }}
+          />
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 /**
  * 底部导航伸缩标签：未选中只露图标收成小圆，选中横向展开成胶囊（图标+文字、浅蓝底）。
- * 展开靠标签 max-width/opacity 过渡带动按钮宽度平滑伸缩，约 300ms；减弱动态时无动画。
+ * 展开靠标签 max-width/opacity 过渡带动按钮宽度平滑伸缩，约 300ms；滑动跟手时缩短到
+ * 150ms 更跟手；减弱动态时无动画。
  */
 function BottomNavItem({
+  tabKey,
   icon,
   label,
   active = false,
+  sliding = false,
+  buttonRef,
   onClick,
 }: {
+  tabKey: BottomTab;
   icon: IconName;
   label: string;
   active?: boolean;
+  sliding?: boolean;
+  buttonRef: (el: HTMLButtonElement | null) => void;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
+      ref={buttonRef}
+      data-bottom-tab={tabKey}
       onClick={onClick}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
       className={cn(
         'flex h-[52px] items-center justify-center rounded-full text-sm',
-        'transition-[background-color,color,padding] duration-300 ease-out motion-reduce:transition-none',
-        'active:scale-95',
+        'transition-[background-color,color,padding] ease-out motion-reduce:transition-none',
+        sliding ? 'duration-150' : 'duration-300 active:scale-95',
         active
           ? 'bg-accent/15 px-5 font-semibold text-accent'
           : 'w-[52px] px-0 text-muted hover:text-content'
@@ -385,7 +559,8 @@ function BottomNavItem({
       <span
         aria-hidden={!active}
         className={cn(
-          'overflow-hidden whitespace-nowrap transition-all duration-300 ease-out motion-reduce:transition-none',
+          'overflow-hidden whitespace-nowrap transition-all ease-out motion-reduce:transition-none',
+          sliding ? 'duration-150' : 'duration-300',
           active ? 'ml-1.5 max-w-[3em] opacity-100' : 'ml-0 max-w-0 opacity-0'
         )}
       >
