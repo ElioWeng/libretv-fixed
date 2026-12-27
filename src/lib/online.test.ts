@@ -184,3 +184,35 @@ describe('online 统计', () => {
     expect(await claimOnlineSlot(id, now)).toBe('unavailable');
   });
 });
+
+describe('历史登录设备', () => {
+  it('parseHistoryHash 按最后出现倒序、标在线、跳过坏数据', async () => {
+    const { parseHistoryHash } = await import('./online');
+    const flat = [
+      'id-old',
+      JSON.stringify({ label: 'iPhone', platform: 'ios', firstSeen: 1000, lastSeen: 2000, days: 3 }),
+      'id-new',
+      JSON.stringify({ label: 'Pixel 8', platform: 'android', firstSeen: 3000, lastSeen: 9000, days: 1 }),
+      'id-bad',
+      'not-json',
+    ];
+    const list = parseHistoryHash(flat, new Set(['id-new']), 10000);
+    expect(list.map((d) => d.deviceId)).toEqual(['id-new', 'id-old']);
+    expect(list[0].online).toBe(true);
+    expect(list[1].online).toBe(false);
+    expect(list[1].days).toBe(3);
+    expect(list[1].firstSeen).toBe(1000);
+  });
+
+  it('未配置 Redis 时历史读写静默降级', async () => {
+    for (const k of KEYS) delete process.env[k];
+    const { getHistoryDevices, recordHistoryDevice } = await import('./online');
+    expect(await getHistoryDevices()).toBeNull();
+    expect(
+      await recordHistoryDevice('11111111-1111-4111-8111-111111111111', {
+        label: 'iPhone',
+        platform: 'ios',
+      })
+    ).toBe(false);
+  });
+});

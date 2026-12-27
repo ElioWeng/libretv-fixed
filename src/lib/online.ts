@@ -18,6 +18,27 @@ const ONLINE_KEY = 'online:devices';
 const DEVICE_INFO_KEY = 'online:device-info';
 /** Hash 整体过期兜底（每次心跳续期），防无人访问时残留无限增长 */
 const DEVICE_INFO_TTL_SEC = 3600;
+/**
+ * 历史登录设备 Hash：deviceId -> JSON
+ * {label, platform, firstSeen, lastSeen, days, lastDay}，不过期。
+ * 只存标签+平台+时间，不存 IP/UA 原文。2026-12-28 起记录，
+ * 之前登录过的设备无记录、无法补。
+ */
+const HISTORY_KEY = 'history:devices';
+/** 历史设备保留上限，超出按 lastSeen 淘汰最旧（stats 读取时清理） */
+const HISTORY_MAX = 200;
+
+export interface HistoryDevice {
+  deviceId: string;
+  label: string;
+  platform: DeviceInfo['platform'];
+  firstSeen: number;
+  lastSeen: number;
+  /** 出现过的天数（Asia/Shanghai 日期计） */
+  days: number;
+  /** 当前是否在线（5 分钟窗口内有心跳） */
+  online: boolean;
+}
 
 export interface OnlineDevice {
   /** 仪表盘移除设备时用；stats 接口有密钥鉴权才下发 */
@@ -131,8 +152,134 @@ export async function claimOnlineSlot(
       ['HSET', DEVICE_INFO_KEY, deviceId, JSON.stringify({ ...info, lastSeen: now })],
       ['EXPIRE', DEVICE_INFO_KEY, DEVICE_INFO_TTL_SEC],
     ]);
+    // 历史设备 upsert（登录与心跳都走 claimOnlineSlot），失败静默不影响使用
+    await recordHistoryDevice(deviceId, info, now);
   }
   return 'ok';
+}
+
+/**
+ * 历史设备 upsert（Lua 原子）：保留 firstSeen，更新 lastSeen，
+ * 跨天（Asia/Shanghai）时 days+1；新标签比旧标签短时保留旧标签
+ * （登录时无 hints 标签较粗，心跳带详细型号，别被登录覆盖回去）。
+ */
+const HISTORY_UPSERT_SCRIPT = `
+local raw = redis.call('HGET', KEYS[1], ARGV[1])
+local now = tonumber(ARGV[4])
+local label, platform, firstSeen, days, lastDay = ARGV[2], ARGV[3], now, 1, ARGV[5]
+if raw then
+  local ok, old = pcall(cjson.decode, raw)
+  if ok and type(old) == 'table' then
+    if tonumber(old.firstSeen) then firstSeen = tonumber(old.firstSeen) end
+    if tonumber(old.days) then days = tonumber(old.days) end
+    if old.lastDay == ARGV[5] then
+      lastDay = old.lastDay
+    else
+      days = days + 1
+    end
+    if type(old.label) == 'string' and #old.label > #label then label = old.label end
+  end
+end
+redis.call('HSET', KEYS[1], ARGV[1], cjson.encode({
+  label = label, platform = platform,
+  firstSeen = firstSeen, lastSeen = now, days = days, lastDay = lastDay
+}))
+return 1
+`;
+
+function shanghaiDay(now: number): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+/** 记录/更新一台历史设备；Redis 不可用静默返回 false（fail-open） */
+export async function recordHistoryDevice(
+  deviceId: string,
+  info: DeviceInfo,
+  now = Date.now()
+): Promise<boolean> {
+  const results = await redisPipeline([
+    [
+      'EVAL',
+      HISTORY_UPSERT_SCRIPT,
+      1,
+      HISTORY_KEY,
+      deviceId,
+      info.label,
+      info.platform,
+      now,
+      shanghaiDay(now),
+    ],
+  ]);
+  return results !== null;
+}
+
+/** 解析历史 Hash 的 HGETALL 平铺结果（纯函数，便于单测）；坏数据跳过 */
+export function parseHistoryHash(
+  flat: unknown[],
+  onlineIds: Set<string>,
+  now = Date.now()
+): HistoryDevice[] {
+  const devices: HistoryDevice[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    const id = String(flat[i]);
+    try {
+      const v = JSON.parse(String(flat[i + 1])) as Record<string, unknown>;
+      const platform = (['ios', 'android', 'desktop'].includes(String(v.platform))
+        ? v.platform
+        : 'unknown') as HistoryDevice['platform'];
+      const lastSeen = Number(v.lastSeen);
+      const firstSeen = Number(v.firstSeen);
+      devices.push({
+        deviceId: id,
+        label:
+          typeof v.label === 'string' && v.label
+            ? normalizeDeviceLabel(v.label)
+            : '未知设备',
+        platform,
+        firstSeen: Number.isFinite(firstSeen) ? firstSeen : now,
+        lastSeen: Number.isFinite(lastSeen) ? lastSeen : now,
+        days: Number.isFinite(Number(v.days)) && Number(v.days) > 0 ? Number(v.days) : 1,
+        online: onlineIds.has(id),
+      });
+    } catch {
+      // 坏数据跳过，不让一条脏记录拖垮整个列表
+    }
+  }
+  return devices.sort((a, b) => b.lastSeen - a.lastSeen);
+}
+
+/**
+ * 历史登录设备列表（按最后出现倒序，带当前在线状态）。
+ * Redis 不可用返回 null；超上限时顺带淘汰最旧记录。
+ */
+export async function getHistoryDevices(
+  now = Date.now()
+): Promise<HistoryDevice[] | null> {
+  const cutoff = now - ONLINE_WINDOW_MS;
+  const results = await redisPipeline([
+    ['HGETALL', HISTORY_KEY],
+    ['ZRANGEBYSCORE', ONLINE_KEY, `(${cutoff}`, '+inf'],
+  ]);
+  if (!results) return null;
+  const onlineIds = new Set(
+    (Array.isArray(results[1]) ? (results[1] as unknown[]) : []).map(String)
+  );
+  const devices = parseHistoryHash(
+    Array.isArray(results[0]) ? (results[0] as unknown[]) : [],
+    onlineIds,
+    now
+  );
+  if (devices.length > HISTORY_MAX) {
+    const stale = devices.slice(HISTORY_MAX).map((d) => d.deviceId);
+    await redisPipeline([['HDEL', HISTORY_KEY, ...stale]]);
+    return devices.slice(0, HISTORY_MAX);
+  }
+  return devices;
 }
 
 /** 最近窗口内活跃设备数；Redis 不可用返回 null（与「0 人在线」区分） */

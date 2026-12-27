@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getOnlineDevices, MAX_ONLINE_DEVICES, ONLINE_WINDOW_MS } from '@/lib/online';
+import {
+  getHistoryDevices,
+  getOnlineDevices,
+  MAX_ONLINE_DEVICES,
+  ONLINE_WINDOW_MS,
+} from '@/lib/online';
 import { guardStatsRequest } from '@/lib/stats-auth';
 
 export const runtime = 'nodejs';
@@ -20,11 +25,14 @@ export async function GET(req: Request) {
       { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
   }
+  // 历史登录设备（2026-12-28 起记录）；读取失败给空数组，不拖垮在线统计
+  const history = (await getHistoryDevices()) ?? [];
   return NextResponse.json(
     {
       online: result.online,
       maxOnline: MAX_ONLINE_DEVICES,
       devices: result.devices,
+      history,
       windowMinutes: ONLINE_WINDOW_MS / 60_000,
       ts: Date.now(),
     },
