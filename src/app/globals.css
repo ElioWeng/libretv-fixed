@@ -33,15 +33,18 @@
   --c-warning-solid: 180 83 9;     /* amber-700 */
   --c-info-solid: 29 78 216;       /* blue-700 */
   /* 液态玻璃（浅色）：白雾半透明 + 白高光边 */
-  --glass-bg: rgb(255 255 255 / 0.72);
-  --glass-bg-strong: rgb(255 255 255 / 0.88);
+  --glass-bg: rgb(255 255 255 / 0.58);
+  --glass-bg-strong: rgb(255 255 255 / 0.78);
   --glass-bg-fallback: rgb(255 255 255 / 0.92);
   --glass-card-bg: rgb(255 255 255 / 0.92);
-  --glass-border: rgb(216 223 235 / 0.9);
+  --glass-border: rgb(255 255 255 / 0.65);
   --glass-highlight: rgb(255 255 255 / 0.9);
   --glass-text-shadow: 0 1px 10px rgb(255 255 255 / 0.65);
   --glass-shadow: 0 8px 32px rgb(15 23 42 / 0.10);
   color-scheme: light;
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --spring-soft: cubic-bezier(0.22, 1.36, 0.36, 1);
+  --spring-press: cubic-bezier(0.34, 1.8, 0.64, 1);
 }
 
 .dark {
@@ -73,10 +76,10 @@
   --c-warning-solid: 180 83 9;     /* amber-700 */
   --c-info-solid: 29 78 216;       /* blue-700 */
   /* 液态玻璃（暗色）：深蓝雾半透明 + 细白高光边，底色足够深保证文字对比度 */
-  --glass-bg: rgb(20 28 41 / 0.08);
-  --glass-bg-strong: rgb(20 28 41 / 0.14);
+  --glass-bg: rgb(20 28 41 / 0.42);
+  --glass-bg-strong: rgb(20 28 41 / 0.62);
   --glass-bg-fallback: rgb(20 28 41 / 0.72);
-  --glass-card-bg: rgb(20 28 41 / 0.16);
+  --glass-card-bg: rgb(20 28 41 / 0.55);
   --glass-border: rgb(255 255 255 / 0.20);
   --glass-highlight: rgb(255 255 255 / 0.16);
   --glass-text-shadow: 0 1px 10px rgb(0 0 0 / 0.55);
@@ -106,9 +109,16 @@ body {
    * 不支持 backdrop-filter 时回退到更实的底色保证可读。
    */
   .glass {
-    background: var(--glass-bg-fallback);
+    background:
+      linear-gradient(135deg, rgb(255 255 255 / 0.28), rgb(255 255 255 / 0.04) 42%, rgb(255 255 255 / 0) 60%, rgb(255 255 255 / 0.14)),
+      var(--glass-bg-fallback);
     border: 1px solid var(--glass-border);
-    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      inset 0 -1px 0 rgb(255 255 255 / 0.18),
+      inset 1px 0 0 rgb(255 255 255 / 0.10),
+      inset -1px 0 0 rgb(255 255 255 / 0.10),
+      var(--glass-shadow);
     text-shadow: var(--glass-text-shadow);
   }
   /* 浮层面板（搜索下拉等）：近乎不透明，防下方内容透出叠字（Ma 2026-12-21 反馈） */
@@ -116,28 +126,37 @@ body {
     background: rgb(13 20 32 / 0.94);
     border: 1px solid var(--glass-border);
     box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
-    backdrop-filter: blur(20px) saturate(1.4);
+    -webkit-backdrop-filter: blur(22px) saturate(1.7) brightness(1.03);
+    backdrop-filter: blur(22px) saturate(1.7) brightness(1.03);
   }
   :root:not(.dark) .glass-panel, [data-theme='light'] .glass-panel {
     background: rgb(255 255 255 / 0.94);
   }
   .glass-strong {
-    background: var(--glass-bg-fallback);
+    background:
+      linear-gradient(135deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.03) 45%, rgb(255 255 255 / 0.10)),
+      var(--glass-bg-fallback);
     border: 1px solid var(--glass-border);
-    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      inset 0 -1px 0 rgb(255 255 255 / 0.15),
+      var(--glass-shadow);
     text-shadow: var(--glass-text-shadow);
   }
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     .glass {
-      background: var(--glass-bg);
-      -webkit-backdrop-filter: blur(16px) saturate(1.4);
-      backdrop-filter: blur(16px) saturate(1.4);
+      background:
+        linear-gradient(135deg, rgb(255 255 255 / 0.28), rgb(255 255 255 / 0.04) 42%, rgb(255 255 255 / 0) 60%, rgb(255 255 255 / 0.14)),
+        var(--glass-bg);
+      -webkit-backdrop-filter: blur(18px) saturate(1.7) brightness(1.04);
+      backdrop-filter: blur(18px) saturate(1.7) brightness(1.04);
     }
     .glass-strong {
-      background: var(--glass-bg-strong);
-      -webkit-backdrop-filter: blur(20px) saturate(1.4);
-      backdrop-filter: blur(20px) saturate(1.4);
+      background:
+        linear-gradient(135deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.03) 45%, rgb(255 255 255 / 0.10)),
+        var(--glass-bg-strong);
+      -webkit-backdrop-filter: blur(22px) saturate(1.7) brightness(1.03);
+      backdrop-filter: blur(22px) saturate(1.7) brightness(1.03);
     }
   }
   /* 卡片玻璃：只做半透明+高光边，不加 blur——搜索结果一屏几十张，
@@ -148,7 +167,8 @@ body {
     box-shadow: inset 0 1px 0 var(--glass-highlight);
   }
   .card {
-    @apply rounded-lg overflow-hidden transition-all duration-200;
+    @apply rounded-lg overflow-hidden;
+    transition: transform 0.45s var(--spring), box-shadow 0.3s ease;
     background: var(--glass-card-bg);
     border: 1px solid var(--glass-border);
     box-shadow: inset 0 1px 0 var(--glass-highlight);
@@ -492,6 +512,60 @@ body {
   .splash-screen {
     display: none;
   }
+}
+
+
+/* ===== 液态玻璃 + 弹簧动画（2026-12-30，Ma 选定） =====
+   iPhone Safari 无真折射：用高饱和模糊+边缘高光+斜向光泽近似液态玻璃。
+   只动画 transform/opacity，blur 面积只给顶/底栏与浮层，卡片不加 blur。 */
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  60% { opacity: 1; transform: translateY(-2px) scale(1.01); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-pop-in { animation: pop-in 0.5s var(--spring) both; }
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-page-in { animation: page-in 0.45s var(--spring-soft) both; }
+/* 分类下划线滑入 */
+@keyframes tab-underline { from { transform: scaleX(0.3); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
+.tab-underline { animation: tab-underline 0.4s var(--spring) both; transform-origin: center; }
+/* 按压形变回弹：按钮/胶囊/卡片（排除播放器控件，防干扰手势层） */
+:where(button, [role='button']):not([class*='art-']) {
+  transition-property: transform, background-color, color, border-color, opacity, box-shadow;
+  transition-duration: 0.35s, 0.2s, 0.2s, 0.2s, 0.2s, 0.3s;
+  transition-timing-function: var(--spring-press), ease, ease, ease, ease, ease;
+}
+:where(button, [role='button']):not([class*='art-']):active { transform: scale(0.94); }
+.card:active { transform: scale(0.97); }
+.chip:active, .btn:active { transform: scale(0.93); }
+/* 搜索胶囊玻璃化 + 聚焦形变 */
+.search-capsule {
+  background:
+    linear-gradient(135deg, rgb(255 255 255 / 0.30), rgb(255 255 255 / 0.05) 45%, rgb(255 255 255 / 0.12)),
+    var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(16px) saturate(1.7);
+  backdrop-filter: blur(16px) saturate(1.7);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 4px 18px rgb(15 23 42 / 0.08);
+  transition: transform 0.45s var(--spring), border-color 0.2s ease, box-shadow 0.3s ease;
+}
+.search-capsule:focus-within { transform: scale(1.015); }
+/* 底栏选中胶囊液态高光 */
+.bottom-tab-active {
+  background:
+    linear-gradient(135deg, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.08) 55%),
+    rgb(var(--c-accent) / 0.16) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), inset 0 -1px 0 rgb(255 255 255 / 0.18), 0 4px 14px rgb(var(--c-accent) / 0.18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop-in, .animate-page-in, .tab-underline { animation: none; }
+  :where(button, [role='button']):active, .card:active, .search-capsule:focus-within { transform: none; }
+}
+/* 低端/省电降级：小屏降低 blur 半径 */
+@media (max-width: 640px) {
+  .glass { -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
 }
 
 /*

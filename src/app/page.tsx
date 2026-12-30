@@ -245,7 +245,7 @@ function HomeContent() {
           </button>
         </aside>
 
-        <main className="relative flex-1 min-w-0 px-4 py-4 pb-24 lg:pb-8">
+        <main key={`${recommendType}-${urlQuery}`} className="relative flex-1 min-w-0 px-4 py-4 pb-24 lg:pb-8 animate-page-in">
           <h1 className="sr-only">LibreTV</h1>
           {/* 顶部行：分类标签（选中加粗+蓝下划线）+ 右侧搜索胶囊 */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-5">
@@ -268,7 +268,7 @@ function HomeContent() {
                   >
                     {label}
                     {active && (
-                      <span className="absolute inset-x-0 -bottom-0.5 h-[3px] rounded-full bg-accent" aria-hidden />
+                      <span className="tab-underline absolute inset-x-0 -bottom-0.5 h-[3px] rounded-full bg-accent" aria-hidden />
                     )}
                   </button>
                 );
@@ -285,7 +285,7 @@ function HomeContent() {
               >
                 <div
                   className={cn(
-                    'flex items-center min-h-11 pl-4 pr-1.5 border bg-surface shadow-sm',
+                    'search-capsule flex items-center min-h-11 pl-4 pr-1.5 border',
                     'transition-[border-color,border-radius,box-shadow] duration-200',
                     searchHistory.visible
                       ? 'rounded-t-3xl rounded-b-none border-accent border-b-line'

@@ -67,7 +67,7 @@ export function ConfirmDialog({
         role="alertdialog"
         aria-modal="true"
         aria-label={title}
-        className="relative glass-strong rounded-xl w-full max-w-sm p-5 animate-glass-in"
+        className="relative glass-strong rounded-xl w-full max-w-sm p-5 animate-pop-in"
       >
         <h2 className="text-base font-semibold text-content mb-2">{title}</h2>
         {message && <div className="text-sm text-muted leading-relaxed">{message}</div>}

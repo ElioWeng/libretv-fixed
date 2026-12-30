@@ -548,10 +548,10 @@ function BottomNavItem({
       aria-current={active ? 'page' : undefined}
       className={cn(
         'flex h-[52px] items-center justify-center rounded-full text-sm',
-        'transition-[background-color,color,padding] ease-out motion-reduce:transition-none',
-        sliding ? 'duration-150' : 'duration-300 active:scale-95',
+        'transition-[background-color,color,padding,transform] [transition-timing-function:cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none',
+        sliding ? 'duration-150' : 'duration-[450ms]',
         active
-          ? 'bg-accent/15 px-5 font-semibold text-accent'
+          ? 'bottom-tab-active px-5 font-semibold text-accent scale-105'
           : 'w-[52px] px-0 text-muted hover:text-content'
       )}
     >
@@ -559,8 +559,8 @@ function BottomNavItem({
       <span
         aria-hidden={!active}
         className={cn(
-          'overflow-hidden whitespace-nowrap transition-all ease-out motion-reduce:transition-none',
-          sliding ? 'duration-150' : 'duration-300',
+          'overflow-hidden whitespace-nowrap transition-all [transition-timing-function:cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none',
+          sliding ? 'duration-150' : 'duration-[450ms]',
           active ? 'ml-1.5 max-w-[3em] opacity-100' : 'ml-0 max-w-0 opacity-0'
         )}
       >

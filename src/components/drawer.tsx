@@ -225,7 +225,7 @@ export function Drawer({
         tabIndex={-1}
         className={cn(
           'absolute right-0 top-0 h-full w-full glass-strong border-y-0 border-r-0 flex flex-col outline-none',
-          'transition-transform duration-200 ease-out',
+          'transition-transform duration-500 [transition-timing-function:cubic-bezier(0.22,1.36,0.36,1)] motion-reduce:transition-none',
           width,
           !modal && 'pointer-events-auto shadow-2xl',
           // 小屏底部抽屉：占下半屏、贴底、顶部圆角，留出上半屏给画面

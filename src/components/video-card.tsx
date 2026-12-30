@@ -423,7 +423,7 @@ export function DoubanCard({ item, onClick, index = 0 }: { item: { title: string
   return (
     <div
       className="card cursor-pointer hover:scale-[1.03] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 animate-glass-in"
-      style={{ '--glass-in-delay': `${400 + Math.min(index, 15) * 50}ms` } as CSSProperties}
+      style={{ '--glass-in-delay': `${Math.min(index, 11) * 40}ms` } as CSSProperties}
       role="button"
       tabIndex={0}
       onClick={onClick}
